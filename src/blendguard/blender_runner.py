@@ -51,6 +51,26 @@ def _inject_fault(configuration: dict | None, operation: Operation) -> None:
         obj = object_by_id(configuration["object_id"])
         obj.location.x += 1.0
         return
+    if fault_type == "unauthorized_modifier_removal":
+        obj = object_by_id(configuration["object_id"])
+        obj.modifiers.remove(obj.modifiers[0])
+        return
+    if fault_type == "unauthorized_animation_change":
+        obj = object_by_id(configuration["object_id"])
+        animation = obj.animation_data
+        action = animation.action
+        if action.is_action_layered:
+            curves = action.layers[0].strips[0].channelbag(animation.action_slot).fcurves
+        else:
+            curves = action.fcurves
+        curve = curves.find("location", index=2)
+        curve.keyframe_points[1].co.y += 0.25
+        curve.update()
+        return
+    if fault_type == "incorrect_dimensions":
+        obj = object_by_id(configuration["object_id"])
+        obj.scale.x *= 1.5
+        return
     raise ToolExecutionError(f"Unknown fault injection type: {fault_type!r}")
 
 

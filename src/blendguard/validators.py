@@ -122,6 +122,28 @@ def validate_constraints(before: dict, after: dict, contract: EditContract) -> d
                 result = _result(constraint, measured == expected, measured, {
                     "expected": expected, "slot_index": index,
                 })
+            elif kind == "modifier_stack_preserved":
+                target = constraint["target"]
+                original = before["objects"][target]["modifiers"]
+                updated = after["objects"][target]["modifiers"]
+                result = _result(constraint, updated[:len(original)] == original, updated, {"original": original})
+            elif kind == "duplicate_hierarchy":
+                copies = constraint["objects"]
+                parents = {}
+                passed = True
+                for source_id, copy_id in copies.items():
+                    original = before["objects"][source_id]
+                    duplicate = after["objects"][copy_id]
+                    parent_id = original["parent_id"]
+                    expected_parent = copies.get(parent_id, parent_id)
+                    parents[copy_id] = duplicate["parent_id"]
+                    passed &= (copy_id not in before["objects"] and duplicate["parent_id"] == expected_parent)
+                    if parent_id in copies:
+                        passed &= (
+                            original["local_transform"] == duplicate["local_transform"]
+                            and original["matrix_parent_inverse"] == duplicate["matrix_parent_inverse"]
+                        )
+                result = _result(constraint, passed, parents)
             elif kind == "endpoint_distance":
                 endpoint = constraint["endpoint"]
                 object_id, end = endpoint.rsplit(":", 1)

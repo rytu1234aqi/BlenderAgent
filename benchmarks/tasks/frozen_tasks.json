@@ -1,0 +1,776 @@
+[
+  {
+    "task_id": "T01",
+    "asset_id": "teaching_rack",
+    "category": "move_and_dependency",
+    "instruction": "将 server_03 沿局部 Z 轴下移 1U，并保持 cable_07 与端口连接。",
+    "export": false,
+    "proposal": {
+      "action": "move_part",
+      "target_query": "server_03",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": "z",
+        "delta": -1,
+        "angle_deg": null,
+        "unit": "U",
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "omit_curve_updates"
+    }
+  },
+  {
+    "task_id": "T02",
+    "asset_id": "teaching_rack",
+    "category": "dimensions",
+    "instruction": "将 server_01 的 X 尺寸改为 0.51 m，Y 与 Z 保持原值。",
+    "export": false,
+    "proposal": {
+      "action": "set_dimensions",
+      "target_query": "server_01",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": [
+          0.51,
+          0.6,
+          0.0889
+        ],
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit",
+      "changed_axes": [
+        "x"
+      ]
+    }
+  },
+  {
+    "task_id": "T03",
+    "asset_id": "teaching_rack",
+    "category": "assembly_duplication",
+    "instruction": "连同全部后代复制 server_02，命名为 server_spare，世界坐标设为 [0.88, -0.015, 0.99] m。",
+    "export": false,
+    "proposal": {
+      "action": "duplicate_part",
+      "target_query": "server_02",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": "server_spare",
+        "world_location_m": [
+          0.88,
+          -0.015,
+          0.99
+        ],
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "root_only_duplicate"
+    }
+  },
+  {
+    "task_id": "T04",
+    "asset_id": "teaching_rack",
+    "category": "material_assignment",
+    "instruction": "将 server_04 的第一个材质槽改为已有的 panel_blue。",
+    "export": false,
+    "proposal": {
+      "action": "assign_material",
+      "target_query": "server_04",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": "panel_blue"
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T05",
+    "asset_id": "teaching_rack",
+    "category": "modifier_bevel",
+    "instruction": "给 server_01 追加宽 0.002 m、2 段的倒角，保留已有修改器。",
+    "export": false,
+    "proposal": {
+      "action": "add_bevel",
+      "target_query": "server_01",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": 0.002,
+        "segments": 2,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T06",
+    "asset_id": "teaching_rack",
+    "category": "create_and_export",
+    "instruction": "创建 rack_service_block，尺寸 [0.30, 0.22, 0.05] m，世界坐标 [0.87, -0.20, 0.12] m，并交付 GLB。",
+    "export": true,
+    "proposal": {
+      "action": "create_box",
+      "target_query": "",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": [
+          0.3,
+          0.22,
+          0.05
+        ],
+        "new_name": "rack_service_block",
+        "world_location_m": [
+          0.87,
+          -0.2,
+          0.12
+        ],
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T07",
+    "asset_id": "edge_cabinet",
+    "category": "move_and_dependency",
+    "instruction": "将 edge_node_01 沿局部 Z 轴下移 1U，并更新 fiber_01 端点。",
+    "export": false,
+    "proposal": {
+      "action": "move_part",
+      "target_query": "edge_node_01",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": "z",
+        "delta": -1,
+        "angle_deg": null,
+        "unit": "U",
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "omit_curve_updates"
+    }
+  },
+  {
+    "task_id": "T08",
+    "asset_id": "edge_cabinet",
+    "category": "move_and_dependency",
+    "instruction": "在已旋转的 rotated_bay 内沿 bay_tray 自身的局部 X 轴移动 0.07 m，保持子部件关系。",
+    "export": false,
+    "proposal": {
+      "action": "move_part",
+      "target_query": "bay_tray",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": "x",
+        "delta": 0.07,
+        "angle_deg": null,
+        "unit": "m",
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "parent_component_move"
+    }
+  },
+  {
+    "task_id": "T09",
+    "asset_id": "edge_cabinet",
+    "category": "assembly_duplication",
+    "instruction": "连同前板和端口复制 edge_node_02，命名为 edge_node_spare，世界坐标设为 [0, -0.04, 0.94] m。",
+    "export": false,
+    "proposal": {
+      "action": "duplicate_part",
+      "target_query": "edge_node_02",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": "edge_node_spare",
+        "world_location_m": [
+          0,
+          -0.04,
+          0.94
+        ],
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "root_only_duplicate"
+    }
+  },
+  {
+    "task_id": "T10",
+    "asset_id": "edge_cabinet",
+    "category": "material_assignment",
+    "instruction": "将 router_01 的第一个材质槽改为已有的 edge_teal。",
+    "export": false,
+    "proposal": {
+      "action": "assign_material",
+      "target_query": "router_01",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": "edge_teal"
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T11",
+    "asset_id": "edge_cabinet",
+    "category": "modifier_bevel",
+    "instruction": "给 ups_01 追加宽 0.003 m、3 段的非破坏性倒角。",
+    "export": false,
+    "proposal": {
+      "action": "add_bevel",
+      "target_query": "ups_01",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": 0.003,
+        "segments": 3,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T12",
+    "asset_id": "edge_cabinet",
+    "category": "create_and_export",
+    "instruction": "创建 edge_service_block，尺寸 [0.22, 0.18, 0.05] m，世界坐标 [0.62, 0.05, 0.10] m，并交付 GLB。",
+    "export": true,
+    "proposal": {
+      "action": "create_box",
+      "target_query": "",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": [
+          0.22,
+          0.18,
+          0.05
+        ],
+        "new_name": "edge_service_block",
+        "world_location_m": [
+          0.62,
+          0.05,
+          0.1
+        ],
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T13",
+    "asset_id": "workstation_rig",
+    "category": "move_and_dependency",
+    "instruction": "将 carriage_01 沿其局部 X 轴移动 0.16 m，随滑块移动安装件和相机模组。",
+    "export": false,
+    "proposal": {
+      "action": "move_part",
+      "target_query": "carriage_01",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": "x",
+        "delta": 0.16,
+        "angle_deg": null,
+        "unit": "m",
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T14",
+    "asset_id": "workstation_rig",
+    "category": "dimensions",
+    "instruction": "将 light_bar 的 X 尺寸改为 0.60 m，Y 与 Z 保持原值。",
+    "export": false,
+    "proposal": {
+      "action": "set_dimensions",
+      "target_query": "light_bar",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": [
+          0.6,
+          0.045,
+          0.065
+        ],
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit",
+      "changed_axes": [
+        "x"
+      ]
+    }
+  },
+  {
+    "task_id": "T15",
+    "asset_id": "workstation_rig",
+    "category": "assembly_duplication",
+    "instruction": "复制 sensor_head 及其窗口为 sensor_spare，保持相机模组的父级关系，将副本放在世界坐标 [0.38, 0.01, 0.91] m。",
+    "export": false,
+    "proposal": {
+      "action": "duplicate_part",
+      "target_query": "sensor_head",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": "sensor_spare",
+        "world_location_m": [
+          0.38,
+          0.01,
+          0.91
+        ],
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "root_only_duplicate"
+    }
+  },
+  {
+    "task_id": "T16",
+    "asset_id": "workstation_rig",
+    "category": "material_assignment",
+    "instruction": "只将 clamp_left 的第一个材质槽改为已有的 rig_lens_blue，保持 clamp_right 原材质。",
+    "export": false,
+    "proposal": {
+      "action": "assign_material",
+      "target_query": "clamp_left",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": "rig_lens_blue"
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "data_material_slot"
+    }
+  },
+  {
+    "task_id": "T17",
+    "asset_id": "workstation_rig",
+    "category": "modifier_bevel",
+    "instruction": "给 sensor_head 追加宽 0.0015 m、4 段的倒角，保留原 Factory Edge Radius 修改器。",
+    "export": false,
+    "proposal": {
+      "action": "add_bevel",
+      "target_query": "sensor_head",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": 0.0015,
+        "segments": 4,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "apply_existing_bevel"
+    }
+  },
+  {
+    "task_id": "T18",
+    "asset_id": "workstation_rig",
+    "category": "create_and_export",
+    "instruction": "创建 rig_calibration_tile，尺寸 [0.16, 0.11, 0.02] m，世界坐标 [0.22, -0.30, 0.24] m，并交付 GLB。",
+    "export": true,
+    "proposal": {
+      "action": "create_box",
+      "target_query": "",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": [
+          0.16,
+          0.11,
+          0.02
+        ],
+        "new_name": "rig_calibration_tile",
+        "world_location_m": [
+          0.22,
+          -0.3,
+          0.24
+        ],
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T19",
+    "asset_id": "messy_assembly",
+    "category": "dimensions",
+    "instruction": "将 Cube.001 的 X 尺寸改为 0.26 m，Y 与 Z 保持原值。",
+    "export": false,
+    "proposal": {
+      "action": "set_dimensions",
+      "target_query": "Cube.001",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": [
+          0.26,
+          0.19,
+          0.2
+        ],
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit",
+      "changed_axes": [
+        "x"
+      ]
+    }
+  },
+  {
+    "task_id": "T20",
+    "asset_id": "messy_assembly",
+    "category": "dimensions",
+    "instruction": "将 Cube.002 的 X、Y、Z 尺寸分别改为 0.21、0.29、0.18 m。",
+    "export": false,
+    "proposal": {
+      "action": "set_dimensions",
+      "target_query": "Cube.002",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": [
+          0.21,
+          0.29,
+          0.18
+        ],
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit",
+      "changed_axes": [
+        "x",
+        "y",
+        "z"
+      ]
+    }
+  },
+  {
+    "task_id": "T21",
+    "asset_id": "messy_assembly",
+    "category": "assembly_duplication",
+    "instruction": "复制 module_alpha 及全部后代为 module_alpha_spare，副本世界坐标为 [-0.37, 0.27, 0.34] m。",
+    "export": false,
+    "proposal": {
+      "action": "duplicate_part",
+      "target_query": "module_alpha",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": "module_alpha_spare",
+        "world_location_m": [
+          -0.37,
+          0.27,
+          0.34
+        ],
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "root_only_duplicate"
+    }
+  },
+  {
+    "task_id": "T22",
+    "asset_id": "messy_assembly",
+    "category": "material_assignment",
+    "instruction": "将 module_beta 的第一个材质槽改为已有的 legacy_enamel。",
+    "export": false,
+    "proposal": {
+      "action": "assign_material",
+      "target_query": "module_beta",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": "legacy_enamel"
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T23",
+    "asset_id": "messy_assembly",
+    "category": "modifier_bevel",
+    "instruction": "给 module_alpha 追加宽 0.002 m、3 段的倒角，保留原修改器栈。",
+    "export": false,
+    "proposal": {
+      "action": "add_bevel",
+      "target_query": "module_alpha",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": null,
+        "new_name": null,
+        "world_location_m": null,
+        "bevel_width_m": 0.002,
+        "segments": 3,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  },
+  {
+    "task_id": "T24",
+    "asset_id": "messy_assembly",
+    "category": "create_and_export",
+    "instruction": "创建 assembly_shim，尺寸 [0.17, 0.09, 0.021] m，世界坐标 [0.11, -0.39, 0.12] m，并交付 GLB。",
+    "export": true,
+    "proposal": {
+      "action": "create_box",
+      "target_query": "",
+      "confidence": 1,
+      "rationale": "Frozen benchmark annotation. No language model was called.",
+      "parameters": {
+        "axis": null,
+        "delta": null,
+        "angle_deg": null,
+        "unit": null,
+        "dimensions_m": [
+          0.17,
+          0.09,
+          0.021
+        ],
+        "new_name": "assembly_shim",
+        "world_location_m": [
+          0.11,
+          -0.39,
+          0.12
+        ],
+        "bevel_width_m": null,
+        "segments": null,
+        "material_query": null
+      }
+    },
+    "script_baseline": {
+      "origin": "handwritten_offline",
+      "initial_behavior": "direct_edit"
+    }
+  }
+]

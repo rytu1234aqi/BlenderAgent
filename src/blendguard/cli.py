@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -10,9 +11,13 @@ import subprocess
 import sys
 import tempfile
 from time import perf_counter
+from typing import TYPE_CHECKING
 
 from .workspace import file_sha256, write_json
 from .errors import BlendGuardError
+
+if TYPE_CHECKING:
+    from .agentarts import AgentArtsTraceRecorder, TraceSpan
 
 
 def run_blender_request(request: dict, blender: str, timeout: int = 300) -> tuple[int, dict]:
@@ -86,6 +91,34 @@ def _cmd_run(args: argparse.Namespace) -> None:
 def _cmd_verify(args: argparse.Namespace) -> None:
     run_dir = args.run_dir.resolve()
     result_path = args.result.resolve() if args.result else run_dir / "reports" / "independent_verification.json"
+    trace_path = run_dir / "reports" / "agentarts_trace.json"
+    if result_path == trace_path:
+        raise SystemExit("The verification result must use a path other than the AgentArts Trace archive")
+    trace = _load_optional_trace(trace_path)
+    parent = next((span["span_id"] for span in trace.spans if span["stage"] == "agent"), None) if trace else None
+    try:
+        with trace.span("independent_verify", parent_span_id=parent) if trace else nullcontext() as span:
+            returncode = _run_verify(args, run_dir, result_path, span)
+    finally:
+        if trace:
+            _archive_trace(trace, trace_path)
+    raise SystemExit(returncode)
+
+
+def _load_optional_trace(path: Path) -> AgentArtsTraceRecorder | None:
+    if path.is_file():
+        from .agentarts import AgentArtsTraceRecorder
+
+        try:
+            return AgentArtsTraceRecorder.load(path)
+        except BlendGuardError:
+            print("AGENTARTS_TRACE_LOAD_FAILED", file=sys.stderr)
+    return None
+
+
+def _run_verify(args: argparse.Namespace, run_dir: Path, result_path: Path, span: TraceSpan | None) -> int:
+    started = perf_counter()
+    previous = _artifact_stamp(result_path)
     blender = _blender_executable(args.blender)
     source_root = Path(__file__).resolve().parents[1]
     expression = (
@@ -111,11 +144,40 @@ def _cmd_verify(args: argparse.Namespace) -> None:
     except subprocess.TimeoutExpired:
         write_json(result_path, {"status": "FAILED", "error": {"code": "BLENDER_TIMEOUT", "message": f"Verifier exceeded {args.blender_timeout} seconds"}})
         print(f"FAILED: {result_path}")
-        raise SystemExit(124)
-    if result_path.exists():
-        result = json.loads(result_path.read_text(encoding="utf-8"))
-        print(f"{result['status']}: {result_path}")
-    raise SystemExit(completed.returncode)
+        if span:
+            span.status, span.error_code = "error", "BLENDER_TIMEOUT"
+            span.attributes.update(status="FAILED", unauthorized_differences=None, duration_ms=(perf_counter() - started) * 1000)
+        return 124
+    result = {}
+    if (current := _artifact_stamp(result_path)) is not None and current != previous:
+        try:
+            candidate = json.loads(result_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            candidate = None
+        if isinstance(candidate, dict) and candidate.get("status") in ("VERIFIED", "FAILED"):
+            result = candidate
+            print(f"{result['status']}: {result_path}")
+    if span:
+        from .agentarts import unauthorized_difference_count
+
+        status = result.get("status")
+        if completed.returncode != 0 or status != "VERIFIED":
+            span.status = "error"
+            span.error_code = "VERIFICATION_FAILED" if result else "VERIFIER_NO_RESULT"
+        span.attributes.update(
+            status=status if status in ("VERIFIED", "FAILED") else None,
+            unauthorized_differences=unauthorized_difference_count(result),
+            duration_ms=(perf_counter() - started) * 1000,
+        )
+    return completed.returncode
+
+
+def _artifact_stamp(path: Path) -> tuple[int, int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info.st_ino, info.st_mtime_ns, info.st_size
 
 
 def _summary_digest(summary: dict) -> str:
@@ -157,6 +219,10 @@ def _create_planner(name: str, model: str | None):
         return DeterministicPlanner()
     if name == "deepseek":
         return DeepSeekPlanner(model=model)
+    if name == "agentarts":
+        from .agentarts import AgentArtsPlanner
+
+        return AgentArtsPlanner(model=model)
     if name == "claude":
         return ClaudePlanner(model=model or "claude-opus-5-5")
     raise ValueError(f"Unknown planner: {name}")
@@ -183,11 +249,6 @@ def _inspect_scene(source: Path, blender: Path, timeout: int) -> dict:
 
 
 def _cmd_agent(args: argparse.Namespace) -> None:
-    from .agent_session import execute_agent_plan
-    from .inspect_cache import InspectionCache
-    from .planning import compile_request
-    from .scene_summary import load_asset_metadata, summarize_scene
-
     source = args.source.resolve()
     run_dir = args.run_dir.resolve()
     plan_path = args.plan_output.resolve() if args.plan_output else run_dir.with_name(run_dir.name + ".plan.json")
@@ -203,6 +264,131 @@ def _cmd_agent(args: argparse.Namespace) -> None:
         raise SystemExit("Confirmation flags require --plan-input so the exact reviewed proposal is executed")
     if plan_input and not plan_input.is_file():
         raise SystemExit(f"Reviewed plan does not exist: {plan_input}")
+    trace = None
+    run_trace_path = run_dir / "reports" / "agentarts_trace.json"
+    if getattr(args, "agentarts_trace", False) or getattr(args, "agentarts_upload_trace", False):
+        from .agentarts import AgentArtsTraceRecorder
+
+        if plan_path == run_trace_path:
+            raise SystemExit("The plan output must use a path other than the AgentArts Trace archive")
+        trace = AgentArtsTraceRecorder(run_dir.name, {
+            "planner": args.planner, "app_id": os.environ.get("AGENTARTS_APP_ID", "").strip() or None,
+            "export_enabled": args.export,
+        })
+    try:
+        with trace.span("agent") if trace else nullcontext() as span:
+            returncode = _run_agent(args, source, run_dir, plan_path, plan_input, blender, trace)
+            if span and returncode:
+                span.status, span.error_code = "error", "SESSION_NOT_COMMITTED"
+    finally:
+        if trace:
+            trace_path = (
+                run_trace_path if trace.metadata.get("run_workspace_created")
+                else plan_path.with_suffix(plan_path.suffix + ".trace.json")
+            )
+            _archive_trace(trace, trace_path, upload=getattr(args, "agentarts_upload_trace", False))
+    if returncode:
+        raise SystemExit(returncode)
+
+
+def _run_agent(
+    args: argparse.Namespace, source: Path, run_dir: Path, plan_path: Path, plan_input: Path | None,
+    blender: Path, trace: AgentArtsTraceRecorder | None,
+) -> int | None:
+    from .agent_session import execute_agent_plan
+    from .planning import compile_request
+
+    stage = trace.span if trace else lambda _: nullcontext()
+    with stage("inspect_scene") as span:
+        summary, source_hash, inspection = _inspect_agent_source(args, source, run_dir, blender)
+        if trace:
+            trace.metadata.update(source_sha256=source_hash, blender_version=summary.get("blender_version"))
+            span.attributes.update(inspection)
+    summary_sha256 = _summary_digest(summary)
+    planner = _create_planner(args.planner, args.model)
+    instruction = args.instruction
+    approved_plan_sha256 = None
+    try:
+        with stage("plan_proposal") as span:
+            if plan_input:
+                proposal, provider, approved_plan_sha256 = _load_reviewed_plan(plan_input, source, source_hash, instruction, summary)
+            else:
+                proposal, provider = planner.propose(instruction, summary)
+            if trace:
+                # A reviewed plan can contain untrusted metadata. Keep explicit fields only.
+                trace.metadata["planner"] = planner.name
+                span.attributes["reviewed_plan"] = plan_input is not None
+                if args.planner == "agentarts" and plan_input is None:
+                    span.attributes.update({key: provider[key] for key in ("model", "request_id") if key in provider})
+    except BlendGuardError as exc:
+        write_json(plan_path, {
+            "status": "NOT_EXECUTABLE", "planner": planner.name, "instruction": instruction,
+            "source_file": str(source), "source_sha256": source_hash, "error": exc.to_dict(),
+            "inspection": inspection,
+        })
+        print(f"{exc.code}: {exc.message}")
+        raise SystemExit(2)
+    base = {
+        "status": "READY",
+        "planner": provider,
+        "instruction": instruction,
+        "proposal": proposal,
+        "source_file": str(source),
+        "source_sha256": source_hash,
+        "summary_sha256": summary_sha256,
+        "inspection": inspection,
+        "approved_plan_sha256": approved_plan_sha256,
+        "run_dir": str(run_dir),
+        "execute_requested": bool(args.execute),
+        "model_verified": False,
+    }
+    try:
+        with stage("compile_contract"):
+            request = compile_request(
+                instruction, proposal, summary, str(source), source_hash, run_dir.name,
+                confirmed_target=args.confirm_target,
+                approve_low_confidence=args.approve_low_confidence,
+                export=args.export,
+                retry_budget=args.retry_budget,
+            )
+    except BlendGuardError as exc:
+        write_json(plan_path, base | {"status": "NEEDS_CONFIRMATION" if exc.code in {"TARGET_AMBIGUOUS", "CONFIRMATION_REQUIRED"} else "NOT_EXECUTABLE", "error": exc.to_dict()})
+        print(f"{exc.code}: {exc.message}")
+        print(f"Plan: {plan_path}")
+        raise SystemExit(2)
+    if not args.execute:
+        write_json(plan_path, base | {"request": request})
+        print(f"READY (not executed): {plan_path}")
+        return None
+    try:
+        with stage("execute_session") as span:
+            report = execute_agent_plan(
+                planner, instruction, summary, source, source_hash, run_dir,
+                lambda item: run_blender_request(item, str(blender), args.blender_timeout),
+                confirmed_target=args.confirm_target,
+                approve_low_confidence=args.approve_low_confidence,
+                export=args.export,
+                retry_budget=args.retry_budget,
+                initial_plan=(proposal, provider),
+                trace=trace,
+            )
+            if span:
+                span.attributes["status"] = report["status"]
+                if report["status"] != "COMMITTED":
+                    span.status, span.error_code = "error", "SESSION_NOT_COMMITTED"
+    except BlendGuardError as exc:
+        write_json(plan_path, base | {"status": "FAILED", "error": exc.to_dict()})
+        print(f"{exc.code}: {exc.message}")
+        raise SystemExit(2)
+    write_json(plan_path, base | {"status": report["status"], "attempts": report["attempts"], "verification_run_dir": report.get("verification_run_dir")})
+    print(json.dumps({"status": report["status"], "run_dir": str(run_dir), "attempts": len(report["attempts"])}, ensure_ascii=False))
+    return 0 if report["status"] == "COMMITTED" else 2
+
+
+def _inspect_agent_source(args: argparse.Namespace, source: Path, run_dir: Path, blender: Path) -> tuple[dict, str, dict]:
+    from .inspect_cache import InspectionCache
+    from .scene_summary import load_asset_metadata, summarize_scene
+
     metadata = load_asset_metadata(source)
     started = perf_counter()
     inspected_source_hash = file_sha256(source)
@@ -225,72 +411,51 @@ def _cmd_agent(args: argparse.Namespace) -> None:
     if cache and not cache_hit:
         cache.write(scene)
     inspection = {"cache_hit": cache_hit, "elapsed_ms": (perf_counter() - started) * 1000}
-    summary = summarize_scene(scene, metadata)
-    summary_sha256 = _summary_digest(summary)
-    planner = _create_planner(args.planner, args.model)
-    instruction = args.instruction
-    approved_plan_sha256 = None
-    if plan_input:
-        proposal, provider, approved_plan_sha256 = _load_reviewed_plan(plan_input, source, source_hash, instruction, summary)
-    else:
-        try:
-            proposal, provider = planner.propose(instruction, summary)
-        except BlendGuardError as exc:
-            write_json(plan_path, {
-                "status": "NOT_EXECUTABLE", "planner": planner.name, "instruction": instruction,
-                "source_file": str(source), "source_sha256": source_hash, "error": exc.to_dict(),
-                "inspection": inspection,
-            })
-            print(f"{exc.code}: {exc.message}")
-            raise SystemExit(2)
-    base = {
-        "status": "READY",
-        "planner": provider,
-        "instruction": instruction,
-        "proposal": proposal,
-        "source_file": str(source),
-        "source_sha256": source_hash,
-        "summary_sha256": summary_sha256,
-        "inspection": inspection,
-        "approved_plan_sha256": approved_plan_sha256,
-        "run_dir": str(run_dir),
-        "execute_requested": bool(args.execute),
-        "model_verified": False,
+    return summarize_scene(scene, metadata), source_hash, inspection
+
+
+def _trace_delivery_options() -> dict[str, str | None]:
+    return {
+        "endpoint": os.environ.get("AGENTARTS_TRACE_ENDPOINT", "").strip() or None,
+        "api_key": os.environ.get("AGENTARTS_API_KEY", "").strip() or None,
     }
+
+
+def _archive_trace(trace: AgentArtsTraceRecorder, path: Path, *, upload: bool = False) -> None:
     try:
-        request = compile_request(
-            instruction, proposal, summary, str(source), source_hash, run_dir.name,
-            confirmed_target=args.confirm_target,
-            approve_low_confidence=args.approve_low_confidence,
-            export=args.export,
-            retry_budget=args.retry_budget,
-        )
-    except BlendGuardError as exc:
-        write_json(plan_path, base | {"status": "NEEDS_CONFIRMATION" if exc.code in {"TARGET_AMBIGUOUS", "CONFIRMATION_REQUIRED"} else "NOT_EXECUTABLE", "error": exc.to_dict()})
-        print(f"{exc.code}: {exc.message}")
-        print(f"Plan: {plan_path}")
-        raise SystemExit(2)
-    if not args.execute:
-        write_json(plan_path, base | {"request": request})
-        print(f"READY (not executed): {plan_path}")
-        return
+        trace.save(path)
+        if upload:
+            trace.upload(**_trace_delivery_options())
+            trace.save(path)
+    except (OSError, ValueError, TypeError, RecursionError):
+        print("AGENTARTS_TRACE_ARCHIVE_FAILED", file=sys.stderr)
+
+
+def _cmd_agentarts(args: argparse.Namespace) -> None:
+    from .agentarts import AgentArtsTraceRecorder, build_agentarts_tool_manifest, export_agentarts_eval
+
     try:
-        report = execute_agent_plan(
-            planner, instruction, summary, source, source_hash, run_dir,
-            lambda item: run_blender_request(item, str(blender), args.blender_timeout),
-            confirmed_target=args.confirm_target,
-            approve_low_confidence=args.approve_low_confidence,
-            export=args.export,
-            retry_budget=args.retry_budget,
-            initial_plan=(proposal, provider),
-        )
+        if args.agentarts_command == "manifest":
+            write_json(args.output, build_agentarts_tool_manifest())
+            return
+        if args.agentarts_command == "export-eval":
+            result = export_agentarts_eval(args.runs_dir, args.output, args.summary)
+        else:
+            trace = AgentArtsTraceRecorder.load(args.trace)
+            options = _trace_delivery_options()
+            if args.endpoint is not None:
+                options["endpoint"] = args.endpoint
+            result = trace.upload(dry_run=args.dry_run, **options)
+            if not args.dry_run:
+                trace.save(args.trace)
     except BlendGuardError as exc:
-        write_json(plan_path, base | {"status": "FAILED", "error": exc.to_dict()})
         print(f"{exc.code}: {exc.message}")
         raise SystemExit(2)
-    write_json(plan_path, base | {"status": report["status"], "attempts": report["attempts"], "verification_run_dir": report.get("verification_run_dir")})
-    print(json.dumps({"status": report["status"], "run_dir": str(run_dir), "attempts": len(report["attempts"])}, ensure_ascii=False))
-    if report["status"] != "COMMITTED":
+    except (OSError, ValueError):
+        print("AGENTARTS_ARTIFACT_IO_FAILED", file=sys.stderr)
+        raise SystemExit(2)
+    print(json.dumps(result, ensure_ascii=False))
+    if result.get("upload_status") == "failed":
         raise SystemExit(2)
 
 
@@ -316,6 +481,8 @@ def _cmd_preview(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    from .benchmark import add_bench_parser
+
     parser = argparse.ArgumentParser(prog="blendguard")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -342,7 +509,9 @@ def main() -> None:
     agent_parser.add_argument("--run-dir", required=True, type=Path)
     agent_parser.add_argument("--plan-output", type=Path)
     agent_parser.add_argument("--plan-input", type=Path, help="Reuse an exact reviewed READY or NEEDS_CONFIRMATION plan without replanning")
-    agent_parser.add_argument("--planner", choices=["deepseek", "claude", "deterministic"], default="deepseek")
+    agent_parser.add_argument("--planner", choices=["deepseek", "agentarts", "claude", "deterministic"], default="deepseek")
+    agent_parser.add_argument("--agentarts-trace", action="store_true", help="Archive a sanitized AgentArts Trace")
+    agent_parser.add_argument("--agentarts-upload-trace", action="store_true", help="Archive and try to upload the AgentArts Trace")
     agent_parser.add_argument("--model", default=None)
     agent_parser.add_argument("--execute", action="store_true", help="Actually run the typed plan; planning alone never writes the asset")
     agent_parser.add_argument("--confirm-target", help="Confirmed object ID, which must be among the resolved candidates")
@@ -355,6 +524,20 @@ def main() -> None:
     agent_parser.add_argument("--blender-timeout", type=int, default=300, help="Maximum seconds for each Blender process")
     agent_parser.set_defaults(handler=_cmd_agent)
 
+    agentarts_parser = subparsers.add_parser("agentarts", help="Export AgentArts tooling and offline evidence")
+    agentarts_ops = agentarts_parser.add_subparsers(dest="agentarts_command", required=True)
+    manifest_parser = agentarts_ops.add_parser("manifest", help="Export the controlled tool manifest")
+    manifest_parser.add_argument("--output", type=Path, required=True)
+    eval_parser = agentarts_ops.add_parser("export-eval", help="Export JSONL evaluation evidence and metrics")
+    eval_parser.add_argument("--runs-dir", type=Path, required=True)
+    eval_parser.add_argument("--output", type=Path, required=True)
+    eval_parser.add_argument("--summary", type=Path)
+    upload_parser = agentarts_ops.add_parser("upload-trace", help="Upload or preview a sanitized Trace")
+    upload_parser.add_argument("--trace", type=Path, required=True)
+    upload_parser.add_argument("--endpoint")
+    upload_parser.add_argument("--dry-run", action="store_true")
+    agentarts_parser.set_defaults(handler=_cmd_agentarts)
+
     preview_parser = subparsers.add_parser("preview", help="Render fixed preview cameras without modifying the source")
     preview_parser.add_argument("--source", required=True, type=Path)
     preview_parser.add_argument("--output-dir", required=True, type=Path)
@@ -363,6 +546,7 @@ def main() -> None:
     preview_parser.add_argument("--blender-timeout", type=int, default=300, help="Maximum seconds for the Blender process")
     preview_parser.set_defaults(handler=_cmd_preview)
 
+    add_bench_parser(subparsers)
     args = parser.parse_args()
     if getattr(args, "blender_timeout", 300) <= 0:
         parser.error("--blender-timeout must be positive")

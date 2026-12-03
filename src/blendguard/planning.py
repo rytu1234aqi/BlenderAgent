@@ -8,7 +8,7 @@ import re
 from typing import Any, Protocol
 
 from .contracts import EditContract, Operation
-from .errors import ConfirmationRequired, ContractError, PlanningError, TargetAmbiguous
+from .errors import ConfirmationRequired, ContractError, PermissionDenied, PlanningError, TargetAmbiguous
 from .scene_ir import object_id_for
 from .scene_summary import finite_number, material_target, numeric_vector, resolve_target
 
@@ -440,6 +440,14 @@ def compile_request(
             raise ContractError("Box name already exists in the scene")
         target = {"object_id": object_id_for(name), "name": name, "type": "MESH"}
     else:
+        query = proposal.target_query.strip()
+        if any(
+            item["type"] in {"CAMERA", "LIGHT"}
+            and not item.get("editable", True)
+            and (query == item["object_id"] or query.casefold() == item["name"].casefold())
+            for item in summary["objects"]
+        ):
+            raise PermissionDenied("Camera and light objects are frozen")
         target, candidates = resolve_target(summary, proposal.target_query)
         if confirmed_target:
             target = next((candidate for candidate in candidates if candidate["object_id"] == confirmed_target), None)
@@ -573,6 +581,10 @@ def compile_request(
         constraints.extend([
             {"type": "object_location", "target": new_id, "location": location, "tolerance": 0.00001},
             {"type": "object_count_delta", "delta": 1 + len(descendants)},
+            {
+                "type": "duplicate_hierarchy",
+                "objects": {target_id: new_id} | dict(zip(child_names, new_ids)),
+            },
         ])
         operations.append({"operation_id": "duplicate", "tool": "duplicate_part", "arguments": {
             "source_object_id": target_id, "name": name, "offset": offset,
@@ -590,6 +602,7 @@ def compile_request(
             raise ContractError("The planned bevel modifier already exists")
         write_set.append(f"scene.objects.{target_id}.modifiers")
         constraints.append({"type": "bevel_present", "target": target_id, "modifier": modifier, "width": width, "segments": segments})
+        constraints.append({"type": "modifier_stack_preserved", "target": target_id})
         operations.append({"operation_id": "bevel", "tool": "add_bevel", "arguments": {"object_id": target_id, "width": width, "segments": segments, "name": modifier}})
     elif proposal.action == "assign_material":
         material_query = _required_parameter(parameters, "material_query")

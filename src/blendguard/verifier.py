@@ -10,7 +10,7 @@ import bpy
 from .blender_export import reimport_and_validate
 from .blender_scene import inspect_scene
 from .contracts import EditContract
-from .scene_ir import classify_differences
+from .scene_ir import classify_differences, diff_values
 from .validators import validate_constraints
 from .workspace import file_sha256, write_json
 
@@ -26,6 +26,31 @@ def _check(name: str, passed: bool, measured=None, expected=None) -> dict:
         "measured": measured,
         "expected": expected,
     }
+
+
+def verify_scene_files(
+    source: Path, candidate: Path, contract: EditContract, glb: Path | None = None,
+    *, restored: Path | None = None,
+) -> dict:
+    _open(source)
+    initial_ir = inspect_scene()
+    _open(candidate)
+    final_ir = inspect_scene()
+    result = {
+        "targets": validate_constraints(initial_ir, final_ir, contract),
+        "locality": classify_differences(initial_ir, final_ir, contract),
+        "export": None,
+    }
+    if restored is not None:
+        _open(restored)
+        differences = [item.to_dict() for item in diff_values(initial_ir, inspect_scene())]
+        result["restoration"] = {"status": "failed" if differences else "passed", "differences": differences}
+    if contract.export.get("enabled"):
+        result["export"] = (
+            reimport_and_validate(glb, final_ir) if glb and glb.is_file()
+            else {"status": "failed", "error": "GLB_MISSING"}
+        )
+    return result
 
 
 def verify_run(run_dir: Path) -> dict:
@@ -46,43 +71,32 @@ def verify_run(run_dir: Path) -> dict:
         _check("contract_sha256", contract.digest() == quality_report.get("contract_sha256"), contract.digest(), quality_report.get("contract_sha256")),
     ]
 
-    _open(source)
-    initial_ir = inspect_scene()
-    _open(output)
-    final_ir = inspect_scene()
-    targets = validate_constraints(initial_ir, final_ir, contract)
-    locality = classify_differences(initial_ir, final_ir, contract)
-
-    export_report = None
-    export_hash_check = None
+    glb = None
     if contract.export.get("enabled"):
         glb = run_dir / "delivery" / "output.glb"
-        actual_glb_hash = file_sha256(glb)
+        actual_glb_hash = file_sha256(glb) if glb.is_file() else None
         expected_glb_hash = quality_report["manifest"].get("output_glb_sha256")
-        export_hash_check = _check(
+        hash_checks.append(_check(
             "output_glb_sha256",
-            actual_glb_hash == expected_glb_hash,
+            actual_glb_hash is not None and actual_glb_hash == expected_glb_hash,
             actual_glb_hash,
             expected_glb_hash,
-        )
-        hash_checks.append(export_hash_check)
-        export_report = reimport_and_validate(glb, final_ir)
-
-    sections_passed = [
-        all(item["status"] == "passed" for item in hash_checks),
-        targets["status"] == "passed",
-        locality["status"] == "passed",
-        export_report is None or export_report["status"] == "passed",
-    ]
-    return {
+        ))
+    result = {
         "run_id": contract.run_id,
-        "status": "VERIFIED" if all(sections_passed) else "FAILED",
         "blender_version": bpy.app.version_string,
         "hashes": hash_checks,
-        "targets": targets,
-        "locality": locality,
-        "export": export_report,
     }
+    try:
+        result.update(verify_scene_files(source, output, contract, glb))
+    except Exception as exc:
+        return result | {"status": "FAILED", "error": {"type": type(exc).__name__, "message": str(exc)}}
+    passed = (
+        all(check["status"] == "passed" for check in hash_checks)
+        and all(result[section] is None or result[section]["status"] == "passed"
+                for section in ("targets", "locality", "export"))
+    )
+    return result | {"status": "VERIFIED" if passed else "FAILED"}
 
 
 def main() -> None:

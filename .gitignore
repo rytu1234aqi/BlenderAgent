@@ -5,6 +5,7 @@ __pycache__/
 build/
 dist/
 runs/
+benchmarks/generated_assets/
 .pytest_cache/
 *.blend1
 .blendguard_inspect_cache/

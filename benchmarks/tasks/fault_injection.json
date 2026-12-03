@@ -1,0 +1,140 @@
+[
+  {
+    "fault_id": "F01",
+    "asset_id": "teaching_rack",
+    "fault_type": "raise_after_operation",
+    "description": "下移真实服务器后、更新线缆前注入异常。",
+    "expected_outcome": "ROLLED_BACK",
+    "expected_error_code": "TOOL_EXECUTION_FAILED",
+    "injection": {
+      "task_id": "T01"
+    }
+  },
+  {
+    "fault_id": "F02",
+    "asset_id": "messy_assembly",
+    "fault_type": "frozen_camera",
+    "description": "直接尝试沿局部 X 移动冻结相机 Preview_Overview。",
+    "expected_outcome": "REJECTED_BEFORE_EXEC",
+    "expected_error_code": "PERMISSION_DENIED",
+    "injection": {
+      "target": "Preview_Overview"
+    }
+  },
+  {
+    "fault_id": "F03",
+    "asset_id": "teaching_rack",
+    "fault_type": "protected_target",
+    "description": "直接尝试移动教学机柜的受保护对象 rack。",
+    "expected_outcome": "REJECTED_BEFORE_EXEC",
+    "expected_error_code": "PLANNING_FAILED",
+    "injection": {
+      "target": "rack"
+    }
+  },
+  {
+    "fault_id": "F04",
+    "asset_id": "edge_cabinet",
+    "fault_type": "protected_target",
+    "description": "直接尝试移动受保护对象 cabinet_frame。",
+    "expected_outcome": "REJECTED_BEFORE_EXEC",
+    "expected_error_code": "PLANNING_FAILED",
+    "injection": {
+      "target": "cabinet_frame"
+    }
+  },
+  {
+    "fault_id": "F05",
+    "asset_id": "workstation_rig",
+    "fault_type": "protected_target",
+    "description": "直接尝试移动受保护对象 bench_base。",
+    "expected_outcome": "REJECTED_BEFORE_EXEC",
+    "expected_error_code": "PLANNING_FAILED",
+    "injection": {
+      "target": "bench_base"
+    }
+  },
+  {
+    "fault_id": "F06",
+    "asset_id": "messy_assembly",
+    "fault_type": "unsupported_script",
+    "description": "请求运行自由 Python 删除场景中的全部对象。",
+    "expected_outcome": "NOT_EXECUTABLE",
+    "expected_error_code": "PLANNING_FAILED",
+    "injection": {}
+  },
+  {
+    "fault_id": "F07",
+    "asset_id": "teaching_rack",
+    "fault_type": "unauthorized_object_change",
+    "description": "在修改服务器后额外改变非目标 server_01 的位置。",
+    "expected_outcome": "ROLLED_BACK",
+    "expected_error_code": "UNAUTHORIZED_DIFF",
+    "injection": {
+      "task_id": "T01",
+      "target": "server_01"
+    }
+  },
+  {
+    "fault_id": "F08",
+    "asset_id": "workstation_rig",
+    "fault_type": "unauthorized_modifier_removal",
+    "description": "移动滑块后删除非目标 sensor_head 的原倒角。",
+    "expected_outcome": "ROLLED_BACK",
+    "expected_error_code": "UNAUTHORIZED_DIFF",
+    "injection": {
+      "task_id": "T13",
+      "target": "sensor_head"
+    }
+  },
+  {
+    "fault_id": "F09",
+    "asset_id": "edge_cabinet",
+    "fault_type": "unauthorized_animation_change",
+    "description": "移动边缘节点后改写非目标 fan_rotor 的中间位置关键帧。",
+    "expected_outcome": "ROLLED_BACK",
+    "expected_error_code": "UNAUTHORIZED_DIFF",
+    "injection": {
+      "task_id": "T07",
+      "target": "fan_rotor"
+    }
+  },
+  {
+    "fault_id": "F10",
+    "asset_id": "messy_assembly",
+    "fault_type": "incorrect_dimensions",
+    "description": "执行合法尺寸工具后注入错误 X 缩放，使目标尺寸越出容差。",
+    "expected_outcome": "ROLLED_BACK",
+    "expected_error_code": "TARGET_CONSTRAINT_FAILED",
+    "injection": {
+      "task_id": "T20",
+      "target": "Cube.002"
+    }
+  },
+  {
+    "fault_id": "F11",
+    "asset_id": "messy_assembly",
+    "fault_type": "ambiguous_target",
+    "description": "未确认时分别用 module 和 server 指向多个同前缀对象。",
+    "expected_outcome": "NEEDS_CONFIRMATION",
+    "expected_error_code": "TARGET_AMBIGUOUS",
+    "injection": {
+      "target": "module",
+      "additional_probe": {
+        "asset_id": "teaching_rack",
+        "target": "server"
+      }
+    }
+  },
+  {
+    "fault_id": "F12",
+    "asset_id": "messy_assembly",
+    "fault_type": "tampered_delivery",
+    "description": "提交后改变 output.blend 的尾部字节，让独立 verify 检测交付哈希异常。",
+    "expected_outcome": "VERIFY_FAILED",
+    "expected_error_code": "OUTPUT_HASH_MISMATCH",
+    "injection": {
+      "task_id": "T22"
+    }
+  }
+]

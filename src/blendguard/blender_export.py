@@ -78,7 +78,7 @@ def reimport_and_validate(glb_path: Path, expected: dict) -> dict:
     return report
 
 
-def export_and_reimport(glb_path: Path, expected: dict) -> dict:
+def export_glb(glb_path: Path) -> str:
     # glTF stores mesh geometry; convert curves only in memory and never save this scene.
     bpy.ops.object.select_all(action="DESELECT")
     curves = [obj for obj in bpy.context.scene.objects if obj.type == "CURVE"]
@@ -109,6 +109,11 @@ def export_and_reimport(glb_path: Path, expected: dict) -> dict:
         export_apply=True,
         export_animations=False,
     )
+    return "in_memory_only" if curves else "not_required"
+
+
+def export_and_reimport(glb_path: Path, expected: dict) -> dict:
+    conversion = export_glb(glb_path)
     report = reimport_and_validate(glb_path, expected)
-    report["curve_conversion"] = "in_memory_only" if curves else "not_required"
+    report["curve_conversion"] = conversion
     return report

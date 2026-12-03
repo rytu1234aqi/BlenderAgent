@@ -169,6 +169,8 @@ class EditContract:
                 "object_location",
                 "object_count_delta",
                 "bevel_present",
+                "modifier_stack_preserved",
+                "duplicate_hierarchy",
                 "material_slot",
             }:
                 raise ContractError(f"Unsupported constraint type: {constraint_type!r}")
@@ -220,6 +222,18 @@ class EditContract:
                     or not isinstance(segments, int) or isinstance(segments, bool) or not 1 <= segments <= 16
                 ):
                     raise ContractError("bevel_present requires positive width and segments between 1 and 16")
+            if constraint_type == "modifier_stack_preserved":
+                if not isinstance(constraint.get("target"), str) or not constraint["target"]:
+                    raise ContractError("modifier_stack_preserved requires a target object ID")
+            if constraint_type == "duplicate_hierarchy":
+                objects = constraint.get("objects")
+                if (
+                    not isinstance(objects, dict) or not objects
+                    or not all(isinstance(key, str) and key and isinstance(value, str) and value
+                               for key, value in objects.items())
+                    or len(set(objects.values())) != len(objects)
+                ):
+                    raise ContractError("duplicate_hierarchy requires a source-to-copy object ID mapping")
 
     def to_dict(self) -> dict:
         return {
