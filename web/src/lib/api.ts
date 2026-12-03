@@ -1,4 +1,4 @@
-import type { ApiErrorBody, PlanResolution, PlanReview, RunDetail } from "../../shared/types";
+import type { ApiErrorBody, AssetInfo, BridgePushResult, BridgeStatus, PlanResolution, PlanReview, RunDetail } from "../../shared/types";
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -49,4 +49,20 @@ export function loadRun(runId: string): Promise<{ run: RunDetail }> {
 
 export function resetSession(): Promise<{ ok: boolean }> {
   return request("/api/session/reset", { method: "POST", body: "{}" });
+}
+
+export function bridgeStatus(): Promise<BridgeStatus> {
+  return request("/api/bridge/status");
+}
+
+export function reconnectBridge(): Promise<BridgeStatus> {
+  return request("/api/bridge/reconnect", { method: "POST", body: "{}" });
+}
+
+export function importBridgeSnapshot(): Promise<{ asset: AssetInfo }> {
+  return request("/api/bridge/snapshot", { method: "POST", body: "{}" });
+}
+
+export function pushToBlender(runId: string): Promise<BridgePushResult> {
+  return request(`/api/runs/${encodeURIComponent(runId)}/push-to-blender`, { method: "POST", body: "{}" });
 }

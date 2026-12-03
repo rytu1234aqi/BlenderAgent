@@ -4,6 +4,8 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+blender_bridge*.zip
+assets/bridge_snapshot_*.blend
 runs/
 benchmarks/generated_assets/
 .pytest_cache/
@@ -33,7 +35,3 @@ web/.env
 # temporary test dirs
 tmp*/
 .tmp-tests/
-
-# 单文件前端构建产物随仓库分发（其余 dist 仍忽略）
-!web/dist/
-!web/dist/index.html

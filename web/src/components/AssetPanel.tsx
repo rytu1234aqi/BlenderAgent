@@ -1,4 +1,4 @@
-import { Box, CheckCircle2, Clock3, FileBox, History, ShieldX } from "lucide-react";
+import { Box, CheckCircle2, Clock3, FileBox, History, Import, ShieldX } from "lucide-react";
 import type { AssetInfo, RunSummary } from "../../shared/types";
 
 function formatSize(bytes: number): string {
@@ -16,6 +16,9 @@ export function AssetPanel({
   selectedAsset,
   activeRun,
   busy,
+  bridgeConnected,
+  importing,
+  onImport,
   onSelectAsset,
   onSelectRun,
 }: {
@@ -24,6 +27,9 @@ export function AssetPanel({
   selectedAsset: string | null;
   activeRun: string | null;
   busy: boolean;
+  bridgeConnected: boolean;
+  importing: boolean;
+  onImport: () => void;
   onSelectAsset: (assetId: string) => void;
   onSelectRun: (runId: string) => void;
 }) {
@@ -35,8 +41,17 @@ export function AssetPanel({
           源资产
         </div>
         <p className="mt-1 text-[10.5px] leading-relaxed text-[#71838e]">只允许项目资产目录中的现有工程</p>
+        <button
+          type="button"
+          disabled={busy || !bridgeConnected || importing}
+          title={bridgeConnected ? undefined : "请在 Blender 启动 Bridge 后重连"}
+          onClick={onImport}
+          className="mt-2 flex items-center gap-1.5 rounded border border-[#34434e] px-2 py-1.5 text-[10.5px] text-[#c3d0d6] hover:border-[#4fc3b1]/50 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Import className="h-3.5 w-3.5" />{importing ? "正在导入快照" : "从 Blender 快照导入"}
+        </button>
       </div>
-      <div className="p-2">
+      <div className="max-h-[45%] shrink-0 overflow-y-auto p-2">
         {assets.map((asset) => {
           const active = selectedAsset === asset.id;
           return (

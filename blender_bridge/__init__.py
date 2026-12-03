@@ -1,39 +1,51 @@
 # SPDX-License-Identifier: MIT
-"""Blender Bridge（Studio 专用）
-
-给 BlendGuard Studio 提供一条极窄的本机 HTTP 通道，不依赖 MCP：
-
-- GET  /health                 → 版本/当前文件/是否已加载工程
-- POST /snapshot  {path}      → 把当前场景另存一份到 path（copy=True，不动当前文件）
-- POST /load      {path, backup?} → 用 path 替换当前场景（可先把当前场景备份到 backup）
-- POST /export    {path}      → 把当前场景导出为 GLB
-
-所有 bpy 操作都在主线程（bpy.app.timers）执行，HTTP 只负责收发。
-令牌文件：%APPDATA%/blender-bridge/token（自动生成）。
-"""
+"""Local HTTP bridge for the BlendGuard trusted editing workbench."""
 
 import hashlib
+import hmac
 import http.server
 import json
 import os
 import queue
+import secrets
 import socketserver
 import threading
-import time
-import traceback
+from concurrent.futures import Future, TimeoutError
 
-import bpy
+try:
+    import bpy
+except ModuleNotFoundError as error:
+    if error.name != "bpy":
+        raise
+    bpy = None
+
+bl_info = {
+    "name": "BlendGuard Workbench Bridge",
+    "author": "BlendGuard",
+    "version": (0, 2, 0),
+    "blender": (4, 2, 0),
+    "location": "View3D > Sidebar > Bridge",
+    "description": "Local bridge for BlendGuard trusted editing",
+    "category": "3D View",
+}
 
 HOST = "127.0.0.1"
 PORT = 9878
 TASK_TIMEOUT = 180.0
 TIMER_INTERVAL = 0.02
+MAX_BODY_BYTES = 65_536
+_EXTENSIONS = {"snapshot": ".blend", "load": ".blend", "export": ".glb"}
 
-_QUEUE = queue.Queue()
-_TIMER_REGISTERED = False
+_QUEUE = queue.Queue(maxsize=16)
 _HTTPD = None
 _SERVER_THREAD = None
 _LAST_INFO = {}
+
+
+class RequestError(ValueError):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
 
 
 def _state_dir():
@@ -42,19 +54,108 @@ def _state_dir():
 
 
 def _token_path():
-    return os.path.join(_state_dir(), "token")
+    return os.environ.get("BLENDER_BRIDGE_TOKEN_FILE") or os.path.join(_state_dir(), "token")
 
 
 def _ensure_token():
+    override = os.environ.get("BLENDER_BRIDGE_TOKEN", "").strip()
+    if override:
+        return override
     path = _token_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    if not os.path.exists(path):
-        import secrets
-
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(secrets.token_hex(24))
+    if not os.environ.get("BLENDER_BRIDGE_TOKEN_FILE"):
+        os.makedirs(_state_dir(), exist_ok=True)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(secrets.token_hex(24))
+        except FileExistsError:
+            pass
     with open(path, "r", encoding="utf-8") as handle:
         return handle.read().strip()
+
+
+def _valid_token(provided, expected):
+    return bool(provided and expected) and hmac.compare_digest(
+        provided.encode("utf-8"), expected.encode("utf-8")
+    )
+
+
+def _content_length(value):
+    if value is None or not value.isascii() or not value.isdecimal():
+        raise RequestError("Content-Length must be a non-negative integer")
+    digits = value.lstrip("0") or "0"
+    if len(digits) > 5 or int(digits) > MAX_BODY_BYTES:
+        raise RequestError("Request body exceeds 65536 bytes", 413)
+    return int(digits)
+
+
+def _allowed_dirs():
+    setting = os.environ.get("BLENDER_BRIDGE_ALLOWED_DIRS")
+    if setting is None:
+        return [os.path.join(_state_dir(), "workspace")]
+    return [root for root in setting.split(os.pathsep) if os.path.isabs(root)]
+
+
+def _inside(root, candidate):
+    try:
+        return os.path.normcase(os.path.commonpath([root, candidate])) == os.path.normcase(root)
+    except ValueError:
+        return False
+
+
+def _validate_path(value, extension):
+    if not isinstance(value, str) or not value or "\0" in value or not os.path.isabs(value):
+        raise RequestError("An absolute file path is required")
+    drive, tail = os.path.splitdrive(value)
+    parts = tail.replace(os.altsep, os.sep).split(os.sep) if os.altsep else tail.split(os.sep)
+    if ".." in parts or (os.name == "nt" and (
+        not drive or drive.startswith(("\\\\?\\", "\\\\.\\"))
+        or ":" in tail or any(part.endswith((".", " ")) for part in parts if part != ".")
+    )):
+        raise RequestError("Invalid path components")
+    if os.path.splitext(value)[1].lower() != extension:
+        raise RequestError(f"Expected a {extension} file")
+
+    candidate = os.path.normpath(value)
+    try:
+        parent = os.path.realpath(os.path.dirname(candidate), strict=True)
+        if not os.path.isdir(parent):
+            raise OSError("Expected a directory")
+        target = os.path.join(parent, os.path.basename(candidate))
+        if os.path.lexists(target):
+            target = os.path.realpath(target, strict=True)
+            if not os.path.isfile(target):
+                raise OSError("Expected a regular file")
+    except (OSError, ValueError):
+        raise RequestError("File path cannot be resolved") from None
+
+    for root in _allowed_dirs():
+        try:
+            real_root = os.path.realpath(root, strict=True)
+        except (OSError, ValueError):
+            continue
+        if _inside(real_root, parent) and _inside(real_root, target):
+            if os.path.splitext(target)[1].lower() == extension:
+                return target
+    raise RequestError("File path is outside the allowed directories or has an invalid extension")
+
+
+def _validate_payload(op, payload):
+    if not isinstance(payload, dict):
+        raise RequestError("Expected a JSON object")
+    allowed = {"path", "backup"} if op == "load" else {"path"}
+    if payload.keys() - allowed:
+        raise RequestError("Unexpected request fields")
+    target = _validate_path(payload.get("path"), _EXTENSIONS[op])
+    result = {"path": target}
+    if op == "load":
+        if not os.path.isfile(target):
+            raise RequestError("The Blender file does not exist", 404)
+        if "backup" in payload:
+            result["backup"] = _validate_path(payload["backup"], ".blend")
+            if os.path.normcase(result["backup"]) == os.path.normcase(target):
+                raise RequestError("Backup and delivery must use different paths")
+    return result
 
 
 def _sha256(path):
@@ -68,76 +169,85 @@ def _sha256(path):
 def _main_thread_pump():
     try:
         while True:
-            task = _QUEUE.get_nowait()
-            _execute(task)
+            op, payload, future = _QUEUE.get_nowait()
+            if future.set_running_or_notify_cancel():
+                future.set_result(_execute(op, payload))
     except queue.Empty:
         pass
     return TIMER_INTERVAL
 
 
-def _execute(task):
-    op = task["op"]
-    payload = task["payload"]
-    result = {"ok": True}
+def _save_copy(target):
+    if os.path.lexists(target):
+        raise RequestError("The snapshot or backup already exists", 409)
+    if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=target, copy=True):
+        raise RuntimeError("Blender did not save the copy")
+
+
+def _execute(op, payload):
     try:
         if op == "info":
             scene = bpy.context.scene
-            result["data"] = {
+            data = {
                 "version": bpy.app.version_string,
                 "file": bpy.data.filepath or None,
                 "objects": len(bpy.data.objects),
                 "scene": scene.name if scene else None,
             }
-            _LAST_INFO.update(result["data"])
+            _LAST_INFO.update(data)
         elif op == "snapshot":
-            target = payload["path"]
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            bpy.ops.wm.save_as_mainfile(filepath=target, copy=True)
-            result["data"] = {
+            target = _validate_payload(op, payload)["path"]
+            _save_copy(target)
+            data = {
                 "path": target,
                 "size": os.path.getsize(target),
                 "sha256": _sha256(target),
             }
         elif op == "load":
+            payload = _validate_payload(op, payload)
             target = payload["path"]
-            if not os.path.exists(target):
-                raise FileNotFoundError(target)
             backup = payload.get("backup")
             if backup:
-                os.makedirs(os.path.dirname(backup), exist_ok=True)
-                bpy.ops.wm.save_as_mainfile(filepath=backup, copy=True)
-            bpy.ops.wm.open_mainfile(filepath=target)
-            result["data"] = {
+                _save_copy(backup)
+            if "FINISHED" not in bpy.ops.wm.open_mainfile(filepath=target, use_scripts=False):
+                raise RuntimeError("Blender did not open the delivery")
+            data = {
                 "path": target,
                 "backup": backup,
                 "file": bpy.data.filepath or None,
                 "objects": len(bpy.data.objects),
             }
         elif op == "export":
-            target = payload["path"]
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            bpy.ops.export_scene.gltf(filepath=target, export_format="GLB", use_selection=False)
-            result["data"] = {"path": target, "size": os.path.getsize(target)}
+            target = _validate_payload(op, payload)["path"]
+            if "FINISHED" not in bpy.ops.export_scene.gltf(filepath=target, export_format="GLB", use_selection=False):
+                raise RuntimeError("Blender did not export the scene")
+            data = {"path": target, "size": os.path.getsize(target)}
         else:
-            raise ValueError(f"未知操作：{op}")
-    except Exception as error:  # noqa: BLE001 - 交给客户端处理
-        result = {"ok": False, "error": f"{type(error).__name__}: {error}", "traceback": traceback.format_exc(limit=4)}
-    task["result"] = result
-    task["event"].set()
+            raise RequestError("Unsupported operation")
+        return 200, {"ok": True, "data": data}
+    except RequestError as error:
+        return error.status, {"ok": False, "error": str(error)}
+    except Exception:
+        return 500, {"ok": False, "error": "Blender could not complete the operation"}
 
 
 def _submit(op, payload, timeout):
-    event = threading.Event()
-    task = {"op": op, "payload": payload, "event": event, "result": None}
-    _QUEUE.put(task)
-    if not event.wait(timeout):
-        return {"ok": False, "error": f"Blender 主线程 {timeout:.0f}s 内没有响应（可能正忙或卡住）"}
-    return task["result"] or {"ok": False, "error": "没有结果"}
+    future = Future()
+    try:
+        _QUEUE.put_nowait((op, payload, future))
+    except queue.Full:
+        return 503, {"ok": False, "error": "Blender is busy"}
+    try:
+        return future.result(timeout=timeout)
+    except TimeoutError:
+        future.cancel()
+        return 504, {"ok": False, "error": "Blender did not respond in time"}
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "BlenderBridge/0.1"
+    server_version = "BlenderBridge/0.2"
     protocol_version = "HTTP/1.1"
+    timeout = 10
 
     def log_message(self, *_args):  # 静默日志
         pass
@@ -145,16 +255,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _allowed_token(self):
         header = self.headers.get("X-Bridge-Token", "")
         try:
-            return bool(header) and header == _ensure_token()
-        except OSError:
+            return _valid_token(header, self.server.token)
+        except UnicodeError:
             return False
 
     def _send(self, status, body):
+        self.close_connection = True
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(data)
 
@@ -165,9 +277,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not self._allowed_token():
             self._send(401, {"ok": False, "error": "缺少或错误的 X-Bridge-Token"})
             return
-        info = _submit("info", {}, 5.0)
-        if not info.get("ok"):
-            # 主线程忙时退回缓存，保证健康检查可用
+        status, info = _submit("info", {}, 5.0)
+        if status != 200:
             info = {"ok": True, "data": dict(_LAST_INFO) or {"version": bpy.app.version_string}}
         self._send(200, info)
 
@@ -181,39 +292,51 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self._send(404, {"ok": False, "error": "not found"})
             return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            payload = json.loads(self.rfile.read(length) or b"{}")
-        except Exception:  # noqa: BLE001
-            self._send(400, {"ok": False, "error": "请求体不是合法 JSON"})
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) != 1 or "Transfer-Encoding" in self.headers:
+                raise RequestError("A single Content-Length header is required")
+            length = _content_length(lengths[0])
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise RequestError("Incomplete request body")
+            payload = json.loads(raw)
+            _validate_payload(op, payload)
+        except RequestError as error:
+            self._send(error.status, {"ok": False, "error": str(error)})
             return
-        if not payload.get("path"):
-            self._send(400, {"ok": False, "error": "缺少 path"})
+        except (ValueError, RecursionError):
+            self._send(400, {"ok": False, "error": "Invalid JSON request"})
             return
-        result = _submit(op, payload, TASK_TIMEOUT)
-        self._send(200 if result.get("ok") else 500, result)
+        self._send(*_submit(op, payload, TASK_TIMEOUT))
 
 
 class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
+    def __init__(self, address, handler, token):
+        self.token = token
+        super().__init__(address, handler)
+
 
 def _start_server():
-    global _HTTPD, _SERVER_THREAD, _TIMER_REGISTERED
+    global _HTTPD, _SERVER_THREAD
     if _HTTPD is not None:
         return True
-    if not _TIMER_REGISTERED:
-        bpy.app.timers.register(_main_thread_pump, first_interval=TIMER_INTERVAL, persistent=True)
-        _TIMER_REGISTERED = True
     try:
-        _HTTPD = _Server((HOST, PORT), _Handler)
-    except OSError as error:
-        print(f"[blender-bridge] 无法监听 {HOST}:{PORT}：{error}")
-        _HTTPD = None
+        token = _ensure_token()
+        if not token:
+            raise ValueError("Empty bridge token")
+        if "BLENDER_BRIDGE_ALLOWED_DIRS" not in os.environ:
+            os.makedirs(os.path.join(_state_dir(), "workspace"), exist_ok=True)
+        _HTTPD = _Server((HOST, PORT), _Handler, token)
+    except (OSError, ValueError):
+        print(f"[blender-bridge] 无法启动桥接，请检查端口 {PORT}、令牌和工作目录")
         return False
+    if not bpy.app.timers.is_registered(_main_thread_pump):
+        bpy.app.timers.register(_main_thread_pump, first_interval=TIMER_INTERVAL, persistent=True)
     _SERVER_THREAD = threading.Thread(target=_HTTPD.serve_forever, name="blender-bridge", daemon=True)
     _SERVER_THREAD.start()
-    _ensure_token()
     print(f"[blender-bridge] Listening on http://{HOST}:{PORT}")
     return True
 
@@ -226,48 +349,59 @@ def _stop_server():
     _HTTPD.server_close()
     _HTTPD = None
     _SERVER_THREAD = None
+    while True:
+        try:
+            _, _, future = _QUEUE.get_nowait()
+        except queue.Empty:
+            break
+        if future.set_running_or_notify_cancel():
+            future.set_result((503, {"ok": False, "error": "Bridge stopped"}))
+    if bpy.app.timers.is_registered(_main_thread_pump):
+        bpy.app.timers.unregister(_main_thread_pump)
 
 
-class BRIDGE_OT_start(bpy.types.Operator):
-    bl_idname = "blender_bridge.start"
-    bl_label = "Start Bridge"
-    bl_description = "启动本机 HTTP 桥接（Studio 建模用）"
+if bpy is not None:
+    class BRIDGE_OT_start(bpy.types.Operator):
+        bl_idname = "blender_bridge.start"
+        bl_label = "Start Bridge"
+        bl_description = "启动 BlendGuard Workbench 本机桥接"
 
-    def execute(self, _context):
-        ok = _start_server()
-        self.report({"INFO"} if ok else {"ERROR"}, "Bridge 已启动" if ok else f"端口 {PORT} 被占用")
-        return {"FINISHED"}
-
-
-class BRIDGE_OT_stop(bpy.types.Operator):
-    bl_idname = "blender_bridge.stop"
-    bl_label = "Stop Bridge"
-    bl_description = "停止本机 HTTP 桥接"
-
-    def execute(self, _context):
-        _stop_server()
-        self.report({"INFO"}, "Bridge 已停止")
-        return {"FINISHED"}
+        def execute(self, _context):
+            ok = _start_server()
+            self.report({"INFO"} if ok else {"ERROR"}, "Bridge 已启动" if ok else "Bridge 启动失败")
+            return {"FINISHED"} if ok else {"CANCELLED"}
 
 
-class BRIDGE_PT_panel(bpy.types.Panel):
-    bl_label = "Studio Bridge"
-    bl_space_type = "VIEW_3D"
-    bl_region_type = "UI"
-    bl_category = "Bridge"
+    class BRIDGE_OT_stop(bpy.types.Operator):
+        bl_idname = "blender_bridge.stop"
+        bl_label = "Stop Bridge"
+        bl_description = "停止本机 HTTP 桥接"
 
-    def draw(self, _context):
-        layout = self.layout
-        running = _HTTPD is not None
-        layout.label(text=f"端口 {PORT}：{'运行中' if running else '未启动'}")
-        if running:
-            layout.label(text="令牌：" + "已生成")
-            layout.operator("blender_bridge.stop")
-        else:
-            layout.operator("blender_bridge.start")
+        def execute(self, _context):
+            _stop_server()
+            self.report({"INFO"}, "Bridge 已停止")
+            return {"FINISHED"}
 
 
-_CLASSES = (BRIDGE_OT_start, BRIDGE_OT_stop, BRIDGE_PT_panel)
+    class BRIDGE_PT_panel(bpy.types.Panel):
+        bl_label = "BlendGuard Workbench Bridge"
+        bl_space_type = "VIEW_3D"
+        bl_region_type = "UI"
+        bl_category = "Bridge"
+
+        def draw(self, _context):
+            layout = self.layout
+            running = _HTTPD is not None
+            layout.label(text=f"端口 {PORT}：{'运行中' if running else '未启动'}")
+            if running:
+                layout.label(text="令牌：" + "已生成")
+                layout.operator("blender_bridge.stop")
+            else:
+                layout.operator("blender_bridge.start")
+
+    _CLASSES = (BRIDGE_OT_start, BRIDGE_OT_stop, BRIDGE_PT_panel)
+else:
+    _CLASSES = ()
 
 
 def register():

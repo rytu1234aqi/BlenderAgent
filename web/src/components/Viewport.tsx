@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Box, Grid3x3, Image, Loader2, Maximize2, ShieldCheck } from "lucide-react";
 import type { AssetInfo, PreviewView, SceneInfo } from "../../shared/types";
-import { SceneViewer, type SceneStats } from "../viewer/SceneViewer";
+import { SceneViewer, type PickInfo, type SceneStats } from "../viewer/SceneViewer";
 
 const viewNames = { overview: "总览", front: "正面", right: "右侧", cable: "线缆" } as const;
 const views = Object.keys(viewNames) as PreviewView[];
@@ -11,11 +11,21 @@ export function Viewport({
   scene,
   mode,
   onModeChange,
+  busy,
+  canAssociate,
+  onPickName,
+  onFillName,
+  onAssociate,
 }: {
   asset: AssetInfo | null;
   scene: SceneInfo | null;
   mode: "source" | "verified";
   onModeChange: (mode: "source" | "verified") => void;
+  busy: boolean;
+  canAssociate: boolean;
+  onPickName: (name: string | null) => void;
+  onFillName: (name: string) => void;
+  onAssociate: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<SceneViewer | null>(null);
@@ -23,28 +33,45 @@ export function Viewport({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [wireframe, setWireframe] = useState(false);
+  const [picked, setPicked] = useState<PickInfo | null>(null);
   const [previewView, setPreviewView] = useState<PreviewView>("overview");
   const interactive = mode === "verified" && Boolean(scene);
 
   useEffect(() => {
     if (!interactive || !containerRef.current) return;
-    const viewer = new SceneViewer(containerRef.current);
+    let viewer: SceneViewer;
+    try {
+      viewer = new SceneViewer(containerRef.current);
+    } catch {
+      setError("无法初始化 WebGL 视口。");
+      return;
+    }
     viewer.onStats = setStats;
     viewer.onLoading = setLoading;
     viewer.onError = setError;
+    viewer.onPick = (info) => {
+      setPicked(info);
+      onPickName(info?.name ?? null);
+    };
+    viewer.setPicking(true);
     viewerRef.current = viewer;
     return () => {
       viewerRef.current = null;
       viewer.dispose();
       setStats(null);
+      setPicked(null);
+      onPickName(null);
+      setLoading(false);
+      setWireframe(false);
     };
-  }, [interactive]);
+  }, [interactive, onPickName]);
 
   const url = scene?.url;
   useEffect(() => {
-    if (!interactive || !url) return;
+    if (!interactive || !url || !viewerRef.current) return;
     setError(null);
-    void viewerRef.current?.load(url);
+    setStats(null);
+    void viewerRef.current.load(url);
   }, [interactive, url]);
 
   const activeView = asset?.previews[previewView] ? previewView : views.find((view) => asset?.previews[view]);
@@ -142,9 +169,21 @@ export function Viewport({
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#4fc3b1]" />正在加载已验证 GLB
           </div>
         ) : null}
-        {error ? <div className="absolute bottom-10 left-1/2 -translate-x-1/2 rounded border border-[#e1746b]/30 bg-[#301d20] px-3 py-2 text-[11px] text-[#e1746b]">预览加载失败：{error}</div> : null}
-        {interactive ? <div className="pointer-events-none absolute bottom-3 left-3 text-[10px] text-[#637681]">左键旋转 · 右键平移 · 滚轮缩放</div> : null}
+        {interactive && error ? <div className="absolute bottom-10 left-1/2 -translate-x-1/2 rounded border border-[#e1746b]/30 bg-[#301d20] px-3 py-2 text-[11px] text-[#e1746b]">预览加载失败：{error}</div> : null}
       </div>
+      {interactive ? (
+        <div className="flex min-h-9 shrink-0 items-center gap-2 border-t border-[#2a3640] bg-[#131a21] px-3 py-1 text-[10.5px] text-[#9fb0ba]">
+          <span role="status" title={picked?.name ?? undefined} className="min-w-0 flex-1 truncate">
+            {picked ? `选中部件 · ${picked.name ?? "未命名部件"}` : "点选部件 · 左键拖动旋转 · 滚轮缩放"}
+          </span>
+          {picked?.name ? (
+            <button type="button" disabled={busy} onClick={() => picked.name && onFillName(picked.name)} className="shrink-0 rounded border border-[#34434e] px-2 py-1 hover:text-white disabled:opacity-40">填入指令</button>
+          ) : null}
+          {canAssociate ? (
+            <button type="button" disabled={busy} onClick={onAssociate} className="shrink-0 rounded border border-[#d7a64a]/40 px-2 py-1 text-[#e4bd70] disabled:opacity-40">关联此候选目标</button>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

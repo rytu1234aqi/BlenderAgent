@@ -1,5 +1,7 @@
 import { AlertTriangle, Check, CheckCircle2, Download, FileJson2, Minus, ShieldCheck, XCircle } from "lucide-react";
-import type { RunDetail, VerificationReport, WorkPhase } from "../../shared/types";
+import { useState } from "react";
+import type { BridgePushResult, RunDetail, VerificationReport, WorkPhase } from "../../shared/types";
+import { pushToBlender } from "../lib/api";
 
 function CheckList({ title, status, checks }: { title: string; status?: string; checks?: Array<Record<string, unknown>> }) {
   const passed = status === "passed";
@@ -43,7 +45,47 @@ function hashRows(report: VerificationReport | null) {
   ));
 }
 
-export function VerificationPanel({ run, phase }: { run: RunDetail | null; phase: WorkPhase }) {
+function BridgePush({ runId, connected, busy }: { runId: string; connected: boolean; busy: boolean }) {
+  const [pushing, setPushing] = useState(false);
+  const [result, setResult] = useState<BridgePushResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const push = async () => {
+    setPushing(true);
+    setResult(null);
+    setError(null);
+    try {
+      setResult(await pushToBlender(runId));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "推送失败，请检查 Blender Bridge。");
+    } finally {
+      setPushing(false);
+    }
+  };
+
+  return (
+    <section className="border-b border-[#2a3640] px-4 py-3">
+      <button
+        type="button"
+        disabled={!connected || busy || pushing}
+        onClick={() => void push()}
+        className="w-full rounded border border-[#4fc3b1]/40 px-3 py-2 text-[11.5px] text-[#4fc3b1] hover:bg-[#4fc3b1]/10 disabled:opacity-40"
+      >
+        {pushing ? "正在备份并推送…" : "推送已复验工程回 Blender"}
+      </button>
+      {!connected ? <p className="mt-2 text-[10.5px] text-[#82939e]">连接 Bridge 后可推送。</p> : null}
+      {result ? <p role="status" className="mt-2 break-all text-[10.5px] text-[#4fc3b1]">已在 Blender 打开工程。现场备份保存于 <span className="mono">{result.backupPath}</span></p> : null}
+      {error ? <p role="alert" className="mt-2 text-[10.5px] text-[#e1746b]">{error}</p> : null}
+    </section>
+  );
+}
+
+export function EvidencePanel({ run, phase, bridgeConnected, busy }: {
+  run: RunDetail | null;
+  phase: WorkPhase;
+  bridgeConnected: boolean;
+  busy: boolean;
+}) {
   if (!run) {
     return (
       <div className="flex h-full flex-col items-center justify-center px-8 text-center">
@@ -87,6 +129,7 @@ export function VerificationPanel({ run, phase }: { run: RunDetail | null; phase
         <div className="mono mt-3 break-all text-[9.5px] text-[#637681]">{run.runId}</div>
       </div>
 
+      {verified ? <BridgePush key={run.runId} runId={run.runId} connected={bridgeConnected} busy={busy} /> : null}
       {verified ? (
         <div className="border-b border-[#2a3640] px-4 py-3">
           <h3 className="mb-2 text-[11.5px] font-medium text-[#c7d3d9]">已验证交付</h3>

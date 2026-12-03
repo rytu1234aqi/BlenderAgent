@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { Activity, FileCheck2, ScrollText, ShieldCheck } from "lucide-react";
 import type { PlanResolution, PlanReview, RunDetail, TimelineEntry, WorkPhase } from "../../shared/types";
-import { PlanReviewPanel } from "./PlanReviewPanel";
-import { VerificationPanel } from "./VerificationPanel";
+import { PlanReviewPanel, type TargetSelection } from "./PlanReviewPanel";
+import { EvidencePanel } from "./EvidencePanel";
 import { TimelineEntryView } from "./TimelineEntryView";
 
 export type WorkflowTab = "plan" | "evidence" | "events";
@@ -15,6 +15,8 @@ export function WorkflowPanel({
   run,
   entries,
   busy,
+  bridgeConnected,
+  pickedTarget,
   onResolve,
   onExecute,
 }: {
@@ -25,6 +27,8 @@ export function WorkflowPanel({
   run: RunDetail | null;
   entries: TimelineEntry[];
   busy: boolean;
+  bridgeConnected: boolean;
+  pickedTarget: TargetSelection | null;
   onResolve: (resolution: PlanResolution) => Promise<void>;
   onExecute: () => Promise<void>;
 }) {
@@ -62,8 +66,8 @@ export function WorkflowPanel({
         })}
       </div>
       <div className="min-h-0 flex-1" role="tabpanel">
-        {tab === "plan" ? <PlanReviewPanel plan={plan} busy={busy} canExecute={phase === "AWAITING_REVIEW"} onResolve={onResolve} onExecute={onExecute} /> : null}
-        {tab === "evidence" ? <VerificationPanel run={run} phase={phase} /> : null}
+        {tab === "plan" ? <PlanReviewPanel plan={plan} busy={busy} canExecute={phase === "AWAITING_REVIEW"} pickedTarget={pickedTarget} onResolve={onResolve} onExecute={onExecute} /> : null}
+        {tab === "evidence" ? <EvidencePanel run={run} phase={phase} bridgeConnected={bridgeConnected} busy={busy} /> : null}
         {tab === "events" ? (
           <div className="flex h-full min-h-0 flex-col">
             <div className="flex items-center gap-2 border-b border-[#202b34] px-4 py-2 text-[9.5px] text-[#637681]">

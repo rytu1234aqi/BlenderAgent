@@ -1,7 +1,5 @@
 node_modules/
 dist/
-!dist/
-!dist/index.html
 test-results/
 playwright-report/
 *.log

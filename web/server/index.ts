@@ -1,17 +1,18 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express, { type NextFunction, type Request, type Response } from "express";
-import { BlendGuardClient } from "./blendguard";
+import type { BridgePushResult, BridgeStatus } from "../shared/types";
+import { BlendGuardClient, snapshotBridgeAsset, verifiedBridgeDelivery } from "./blendguard";
+import { BlenderBridgeClient, bridgeFailure, type BlenderBridge } from "./bridge";
 import { config as defaultConfig, type AppConfig } from "./config";
 import { resolveArtifact, resolveAssetPreview } from "./artifacts";
 import { WorkbenchHub } from "./events";
 import { asWebError, WebError } from "./errors";
 import { createSecurityMiddleware, notFound } from "./security";
 import { WorkbenchSession } from "./session";
-import { loadChatEnvFiles, resolveChatConfig } from "./chat/env";
-import { connectChatBridge, createChatRuntime, registerChatRoutes } from "./chat/router";
-
 
 function asyncRoute(
   handler: (req: Request, res: Response) => Promise<void>,
@@ -29,7 +30,17 @@ function plannerInfo(config: AppConfig): import("../shared/types").PlannerInfo {
   return { id: "claude", label: "Claude 结构化规划器", isLlm: true, model: config.model };
 }
 
-export function createApplication(config: AppConfig = defaultConfig, client = new BlendGuardClient(config)) {
+function assertEmptyBridgeBody(body: unknown): void {
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) {
+    throw new WebError("INVALID_BRIDGE_REQUEST", "此操作无需指定请求参数。", 400);
+  }
+}
+
+export function createApplication(
+  config: AppConfig = defaultConfig,
+  client = new BlendGuardClient(config),
+  bridge: BlenderBridge = new BlenderBridgeClient(),
+) {
   const hub = new WorkbenchHub({
     phase: "IDLE",
     busy: false,
@@ -40,12 +51,55 @@ export function createApplication(config: AppConfig = defaultConfig, client = ne
     runId: null,
   });
   const session = new WorkbenchSession(client, hub);
+  let bridgeStatus: BridgeStatus = { state: "unknown", url: bridge.url };
+  let probe: Promise<BridgeStatus> | undefined;
+  function reconnectBridge(): Promise<BridgeStatus> {
+    probe ??= (async () => {
+      try {
+        bridgeStatus = { state: "connected", url: bridge.url, info: await bridge.health() };
+      } catch (error) {
+        bridgeStatus = { state: "error", url: bridge.url, error: bridgeFailure(error).message };
+      }
+      return bridgeStatus;
+    })().finally(() => { probe = undefined; });
+    return probe;
+  }
+
   const app = express();
   app.disable("x-powered-by");
   app.use(createSecurityMiddleware(config));
   app.use(express.json({ limit: "32kb" }));
 
   app.get("/api/status", (_req, res) => res.json({ status: hub.status }));
+  app.get("/api/bridge/status", (_req, res) => res.json(bridgeStatus));
+  app.post("/api/bridge/reconnect", asyncRoute(async (req, res) => {
+    assertEmptyBridgeBody(req.body);
+    res.json(await reconnectBridge());
+  }));
+  app.post("/api/bridge/snapshot", asyncRoute(async (req, res) => {
+    assertEmptyBridgeBody(req.body);
+    const asset = await snapshotBridgeAsset(config, bridge);
+    hub.assets = [...hub.assets, asset].sort((a, b) => a.name.localeCompare(b.name));
+    hub.broadcast({ type: "assets", assets: hub.assets });
+    res.status(201).json({ asset });
+  }));
+  app.post("/api/runs/:runId/push-to-blender", asyncRoute(async (req, res) => {
+    assertEmptyBridgeBody(req.body);
+    const { runId } = req.params;
+    const { output, reports } = await verifiedBridgeDelivery(config, runId);
+    const backupPath = path.join(reports, `live-before-push-${randomUUID()}.blend`);
+    try {
+      await bridge.load(output, backupPath);
+      const stat = await fsp.lstat(backupPath);
+      const backup = await fsp.realpath(backupPath);
+      if (!stat.isFile() || !stat.size || path.relative(backupPath, backup) !== "") {
+        throw new Error("Bridge did not produce a backup inside the run");
+      }
+    } catch (error) {
+      throw bridgeFailure(error);
+    }
+    res.json({ runId, backupPath } satisfies BridgePushResult);
+  }));
   app.get("/api/events", (_req, res) => hub.addClient(res));
   app.get("/api/assets", asyncRoute(async (_req, res) => {
     hub.assets = await client.listAssets();
@@ -91,8 +145,6 @@ export function createApplication(config: AppConfig = defaultConfig, client = ne
     res.setHeader("Cache-Control", "no-cache");
     res.sendFile(await resolveAssetPreview(client, req.params.assetId, req.params.view));
   }));
-  const chat = createChatRuntime(resolveChatConfig());
-  registerChatRoutes(app, chat);
   app.use("/api", notFound);
 
   const hasDist = fs.existsSync(path.join(config.distDir, "index.html"));
@@ -120,24 +172,19 @@ export function createApplication(config: AppConfig = defaultConfig, client = ne
       error: { code: failure.code, message: failure.message, details: failure.details },
     });
   });
-  return { app, client, hub, session, chat };
+  return { app, client, hub, session, reconnectBridge };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-  loadChatEnvFiles();
-  const { app, hub, session, chat } = createApplication();
+  const { app, hub, session, reconnectBridge } = createApplication();
   await session.initialize();
   const server = app.listen(defaultConfig.port, "127.0.0.1", () => {
     console.log(`[blendguard] http://127.0.0.1:${defaultConfig.port}`);
     console.log(`[blendguard] planner=${defaultConfig.planner}, blender=${defaultConfig.blender ?? "auto"}`);
-    console.log(`[blendguard] studio: bridge=${chat.config.bridgeUrl}, blender=${chat.config.blenderExe}, deepseek=${chat.connection.apiKey ? "on" : "off"}`);
   });
   server.requestTimeout = defaultConfig.processTimeoutMs * 2 + 60_000;
-  void connectChatBridge(chat);
-  const heartbeat = setInterval(() => {
-    hub.heartbeat();
-    chat.hub.heartbeat();
-  }, 20_000);
+  void reconnectBridge();
+  const heartbeat = setInterval(() => hub.heartbeat(), 20_000);
   heartbeat.unref();
   const shutdown = () => {
     clearInterval(heartbeat);

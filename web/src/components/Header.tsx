@@ -1,21 +1,18 @@
-import { PenTool, Plus, ShieldCheck } from "lucide-react";
-import type { WorkStatus } from "../../shared/types";
+import { Plus, RefreshCw, ShieldCheck } from "lucide-react";
+import type { BridgeStatus, WorkStatus } from "../../shared/types";
 
 function StateDot({ state }: { state: "ok" | "warn" | "error" }) {
   const color = state === "ok" ? "bg-[#4fc3b1]" : state === "warn" ? "bg-[#d7a64a]" : "bg-[#e1746b]";
   return <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${color}`} />;
 }
 
-export function Header({
-  status,
-  connected,
-  onReset,
-  onSwitchStudio,
-}: {
+export function Header({ status, connected, onReset, bridge, reconnecting, onReconnect }: {
   status: WorkStatus;
   connected: boolean;
   onReset: () => void;
-  onSwitchStudio?: () => void;
+  bridge: BridgeStatus | null;
+  reconnecting: boolean;
+  onReconnect: () => void;
 }) {
   const blenderState = status.blender === "connected" ? "ok" : status.blender === "error" ? "error" : "warn";
   return (
@@ -46,13 +43,22 @@ export function Header({
           <StateDot state={connected ? "ok" : "error"} />
           <span className="hidden md:inline">{connected ? "本地服务已连接" : "正在重连"}</span>
         </span>
+        <span
+          role="status"
+          title={bridge?.error ?? bridge?.url}
+          className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#34434e] px-2 py-1 text-[10.5px] text-[#9fb0ba]"
+        >
+          <StateDot state={bridge?.state === "connected" ? "ok" : "warn"} />
+          {reconnecting ? "Bridge 连接中" : bridge?.state === "connected" ? "Bridge 已连接" : "Bridge 未连接"}
+        </span>
         <button
           type="button"
-          onClick={onSwitchStudio}
-          className="flex h-8 items-center gap-1.5 rounded border border-[#34434e] px-2.5 text-[11.5px] text-[#c3d0d6] transition hover:border-[#4fc3b1]/50 hover:text-[#edf3f5]"
+          onClick={onReconnect}
+          disabled={reconnecting}
+          className="flex h-8 shrink-0 items-center gap-1.5 rounded border border-[#34434e] px-2 text-[11px] text-[#c3d0d6] hover:border-[#4fc3b1]/50 disabled:opacity-40"
         >
-          <PenTool className="h-3.5 w-3.5" />
-          Studio 建模
+          <RefreshCw className={`h-3 w-3 ${reconnecting ? "animate-spin" : ""}`} />
+          重连 Bridge
         </button>
         <button
           type="button"

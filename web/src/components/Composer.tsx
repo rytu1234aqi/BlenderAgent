@@ -1,5 +1,5 @@
 import { CornerDownLeft, FileCheck2 } from "lucide-react";
-import { useState } from "react";
+import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import type { AssetInfo, PlannerInfo } from "../../shared/types";
 
 const examples = [
@@ -9,24 +9,45 @@ const examples = [
   "复制 server_02 命名为 server_05，放到 [0.8, 0, 1.2]",
 ];
 
-export function Composer({
-  assets,
-  selectedAsset,
-  planner,
-  busy,
-  onSelectAsset,
-  onSubmit,
-}: {
+export interface ComposerHandle {
+  insertPartName(name: string): boolean;
+}
+
+export const Composer = forwardRef<ComposerHandle, {
   assets: AssetInfo[];
   selectedAsset: string | null;
   planner: PlannerInfo;
   busy: boolean;
   onSelectAsset: (assetId: string) => void;
   onSubmit: (assetId: string, instruction: string) => Promise<void>;
-}) {
+}>(function Composer({
+  assets,
+  selectedAsset,
+  planner,
+  busy,
+  onSelectAsset,
+  onSubmit,
+}, ref) {
   const [instruction, setInstruction] = useState(examples[0]);
   const [submitting, setSubmitting] = useState(false);
   const working = busy || submitting;
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  useImperativeHandle(ref, () => ({
+    insertPartName(name) {
+      const field = input.current;
+      if (!field || field.disabled) return false;
+      const { value, selectionStart: start, selectionEnd: end } = field;
+      const prefix = start && !/\s/.test(value[start - 1]) ? " " : "";
+      const suffix = end < value.length && !/\s/.test(value[end]) ? " " : "";
+      const insertion = prefix + name + suffix;
+      if (value.length - (end - start) + insertion.length > field.maxLength) return false;
+      field.setRangeText(insertion, start, end, "end");
+      setInstruction(field.value);
+      field.focus({ preventScroll: true });
+      return true;
+    },
+  }), []);
 
   const submit = async () => {
     if (!selectedAsset || !instruction.trim() || working) return;
@@ -55,6 +76,7 @@ export function Composer({
       </div>
       <div className="rounded border border-[#34434e] bg-[#0d1217] focus-within:border-[#4fc3b1]/60">
         <textarea
+          ref={input}
           aria-label="局部编辑指令"
           value={instruction}
           disabled={working}
@@ -98,4 +120,4 @@ export function Composer({
       <p className="mt-2 text-center text-[9.5px] text-[#637681]">只生成计划，不会自动执行 · Ctrl + Enter</p>
     </div>
   );
-}
+});

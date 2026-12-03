@@ -19,10 +19,16 @@ interface Candidate {
   type?: string;
 }
 
-function candidatesOf(plan: PlanReview): Candidate[] {
+export function candidatesOf(plan: PlanReview): Candidate[] {
   const candidates = plan.error?.details?.candidates;
   if (!Array.isArray(candidates)) return [];
   return candidates.filter((item): item is Candidate => typeof item?.object_id === "string");
+}
+
+export interface TargetSelection {
+  planId: string;
+  sha256: string;
+  targetId: string;
 }
 
 function pretty(value: unknown): string {
@@ -46,12 +52,14 @@ export function PlanReviewPanel({
   plan,
   busy,
   canExecute,
+  pickedTarget,
   onResolve,
   onExecute,
 }: {
   plan: PlanReview | null;
   busy: boolean;
   canExecute: boolean;
+  pickedTarget: TargetSelection | null;
   onResolve: (resolution: PlanResolution) => Promise<void>;
   onExecute: () => Promise<void>;
 }) {
@@ -65,6 +73,14 @@ export function PlanReviewPanel({
     setApproveLowConfidence(false);
     setReviewedHash(null);
   }, [plan?.planId, plan?.sha256]);
+
+  useEffect(() => {
+    if (plan?.status === "NEEDS_CONFIRMATION" && plan.error?.code === "TARGET_AMBIGUOUS" &&
+        pickedTarget?.planId === plan.planId && pickedTarget.sha256 === plan.sha256 &&
+        candidatesOf(plan).some((candidate) => candidate.object_id === pickedTarget.targetId)) {
+      setSelectedTarget(pickedTarget.targetId);
+    }
+  }, [pickedTarget, plan]);
 
   if (!plan) {
     return (

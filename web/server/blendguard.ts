@@ -12,6 +12,7 @@ import type {
   VerificationReport,
 } from "../shared/types";
 import type { AppConfig } from "./config";
+import { bridgeFailure, type BlenderBridge } from "./bridge";
 import { findAssetPreviews } from "./artifacts";
 import { inspectCacheDirectory, isPathInside } from "./config";
 import { WebError } from "./errors";
@@ -29,6 +30,71 @@ interface RawPlan {
   inspection?: PlanReview["inspection"];
   request?: PlanReview["request"];
   error?: PlanReview["error"];
+}
+
+async function containedFile(root: string, candidate: string): Promise<string> {
+  const real = await fsp.realpath(candidate);
+  if (!isPathInside(root, real) || !(await fsp.stat(real)).isFile()) {
+    throw new Error("Expected a regular file inside the configured directory");
+  }
+  return real;
+}
+
+export async function snapshotBridgeAsset(config: AppConfig, bridge: BlenderBridge): Promise<AssetInfo> {
+  const root = await fsp.realpath(config.assetsDir).catch(() => {
+    throw new WebError("BRIDGE_ASSETS_UNAVAILABLE", "无法访问配置的资产目录。", 503);
+  });
+  const id = `bridge_snapshot_${Date.now()}_${randomUUID()}.blend`;
+  const target = path.join(root, id);
+  try {
+    // The generated name is a direct child of the real asset root.
+    if (!isPathInside(root, target)) throw new Error("Invalid snapshot destination");
+    const occupied = await fsp.lstat(target).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (occupied) throw new Error("Snapshot destination already exists");
+    await bridge.snapshot(target);
+    const real = await containedFile(root, target);
+    const stat = await fsp.lstat(target);
+    if (!stat.isFile() || path.relative(target, real) !== "" || !stat.size) {
+      throw new Error("Snapshot was not written as a new regular file");
+    }
+    return { id, name: id, size: stat.size, mtime: stat.mtimeMs, previews: {} };
+  } catch (error) {
+    throw bridgeFailure(error);
+  }
+}
+
+export async function verifiedBridgeDelivery(config: AppConfig, runId: string): Promise<{ output: string; reports: string }> {
+  assertRunId(runId);
+  try {
+    const root = await fsp.realpath(config.runsDir);
+    const runDir = await fsp.realpath(path.join(root, runId));
+    if (path.relative(root, runDir) !== runId) throw new Error("Unexpected run directory");
+    const reports = await fsp.realpath(path.join(runDir, "reports"));
+    if (path.relative(runDir, reports) !== "reports") throw new Error("Unexpected report directory");
+    const reportPath = await containedFile(reports, path.join(reports, "independent_verification.json"));
+    const output = await containedFile(runDir, path.join(runDir, "delivery", "output.blend"));
+    if (path.extname(output).toLowerCase() !== ".blend") throw new Error("Unexpected delivery extension");
+
+    const report = await readJson<VerificationReport>(reportPath);
+    const reportId = report?.run_id;
+    // The coordinator promotes the successful attempt's artifacts to the parent run.
+    const belongsToRun = reportId === runId || (typeof reportId === "string" &&
+      reportId.startsWith(runId) && /^_attempt_\d{3,}$/.test(reportId.slice(runId.length)));
+    const checks = Array.isArray(report?.hashes) ? report.hashes : [];
+    const hashes = checks.filter((row) => row?.check === "output_sha256");
+    const hash = hashes[0];
+    if (report?.status !== "VERIFIED" || !belongsToRun || hashes.length !== 1 ||
+        hash.status !== "passed" || typeof hash.measured !== "string" ||
+        hash.measured !== hash.expected || hash.measured !== await fileSha256(output)) {
+      throw new Error("Verification does not match the current delivery");
+    }
+    return { output, reports };
+  } catch {
+    throw new WebError("BRIDGE_DELIVERY_NOT_VERIFIED", "交付未通过独立复验，或文件已变更。请重新执行并复验后再推送。", 409);
+  }
 }
 
 export class BlendGuardClient {

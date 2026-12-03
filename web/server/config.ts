@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +27,15 @@ export interface AppConfig {
 function nonblank(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
+}
+
+export function resolveBridgeConfig(env: NodeJS.ProcessEnv = process.env) {
+  return {
+    url: nonblank(env.BLENDER_BRIDGE_URL) ?? "http://127.0.0.1:9878",
+    token: nonblank(env.BLENDER_BRIDGE_TOKEN),
+    tokenFile: nonblank(env.BLENDER_BRIDGE_TOKEN_FILE) ??
+      path.join(env.APPDATA || os.homedir(), "blender-bridge", "token"),
+  };
 }
 
 export function resolvePlannerConfig(env: NodeJS.ProcessEnv = process.env): Pick<AppConfig, "planner" | "model"> {

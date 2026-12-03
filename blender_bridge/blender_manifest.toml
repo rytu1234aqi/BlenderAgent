@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+
+id = "blender_bridge"
+version = "0.2.0"
+name = "BlendGuard Workbench Bridge"
+tagline = "Local bridge for BlendGuard Workbench trusted editing"
+maintainer = "BlendGuard"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+network = "Serve authenticated requests on the local loopback interface"
+files = "Read and write Blender files in configured work directories"

@@ -10,18 +10,19 @@ export interface SceneStats {
 }
 
 export interface PickInfo {
-  name: string;
+  name: string | null;
   object: THREE.Object3D;
 }
 
 function isPresentationObject(object: THREE.Object3D): boolean {
-  return object.name === "demo_floor" || object.name.startsWith("Preview_");
+  const name = typeof object.userData.name === "string" ? object.userData.name : object.name;
+  return name === "demo_floor" || name.startsWith("Preview_");
 }
 
 function assetBounds(root: THREE.Object3D): THREE.Box3 {
   const bounds = new THREE.Box3();
   root.updateMatrixWorld(true);
-  root.traverse((object) => {
+  root.traverseVisible((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh || isPresentationObject(object)) return;
     mesh.geometry.computeBoundingBox();
@@ -46,34 +47,47 @@ export class SceneViewer {
   private loadSequence = 0;
   private readonly raycast = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
+  private readonly nodeNames = new WeakMap<THREE.Object3D, string | null>();
   private helper: THREE.BoxHelper | null = null;
   private picking = false;
-  private armed: { x: number; y: number } | null = null;
+  private armed: { id: number; x: number; y: number } | null = null;
   private readonly onPointerDown = (event: PointerEvent): void => {
-    this.armed = { x: event.clientX, y: event.clientY };
+    if (event.isPrimary && event.button === 0 && this.picking) {
+      this.armed = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    }
+  };
+  private readonly onPointerMove = (event: PointerEvent): void => {
+    if (this.armed?.id === event.pointerId && Math.hypot(event.clientX - this.armed.x, event.clientY - this.armed.y) > 4) {
+      this.armed = null;
+    }
+  };
+  private readonly onPointerCancel = (event: PointerEvent): void => {
+    if (this.armed?.id === event.pointerId) this.armed = null;
   };
   private readonly onPointerUp = (event: PointerEvent): void => {
     const armed = this.armed;
+    if (armed?.id !== event.pointerId || event.button !== 0) return;
     this.armed = null;
-    if (!this.picking || !this.root || !armed) return;
+    if (!this.picking || !this.root) return;
     if (Math.hypot(event.clientX - armed.x, event.clientY - armed.y) > 4) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycast.setFromCamera(this.pointer, this.camera);
     const meshes: THREE.Mesh[] = [];
-    this.root.traverse((object) => {
+    this.root.traverseVisible((object) => {
       const mesh = object as THREE.Mesh;
-      if (mesh.isMesh && mesh.visible && !isPresentationObject(mesh)) meshes.push(mesh);
+      if (mesh.isMesh && !isPresentationObject(mesh)) meshes.push(mesh);
     });
-    const hits = this.raycast.intersectObjects(meshes, false);
-    const hit = hits.find((item) => item.object.visible);
+    const [hit] = this.raycast.intersectObjects(meshes, false);
     if (!hit) {
+      this.setSelection(null);
       this.onPick?.(null);
       return;
     }
-    const object = hit.object;
-    this.onPick?.({ name: displayName(object), object });
+    const part = namedPart(hit.object, this.root, this.nodeNames);
+    this.setSelection(part?.object ?? hit.object);
+    this.onPick?.(part ?? { name: null, object: hit.object });
   };
 
   onStats?: (stats: SceneStats) => void;
@@ -135,6 +149,8 @@ export class SceneViewer {
     gridMaterial.opacity = 0.55;
     this.scene.add(grid);
     this.renderer.domElement.addEventListener("pointerdown", this.onPointerDown);
+    window.addEventListener("pointermove", this.onPointerMove);
+    window.addEventListener("pointercancel", this.onPointerCancel);
     window.addEventListener("pointerup", this.onPointerUp);
 
     this.observer = new ResizeObserver(() => this.resize());
@@ -158,6 +174,13 @@ export class SceneViewer {
 
   async load(url: string): Promise<void> {
     const sequence = ++this.loadSequence;
+    this.setSelection(null);
+    this.onPick?.(null);
+    if (this.root) {
+      this.scene.remove(this.root);
+      disposeObject(this.root);
+      this.root = null;
+    }
     this.onLoading?.(true);
     try {
       const gltf = await this.loader.loadAsync(url);
@@ -165,12 +188,12 @@ export class SceneViewer {
         disposeObject(gltf.scene);
         return;
       }
-      if (this.root) {
-        this.scene.remove(this.root);
-        disposeObject(this.root);
-      }
       this.root = gltf.scene;
       this.root.traverse((object) => {
+        const nodeIndex = gltf.parser.associations.get(object)?.nodes;
+        // Primitive meshes under a multi-material node carry mesh data names.
+        const originalName: unknown = nodeIndex === undefined ? null : gltf.parser.json.nodes?.[nodeIndex]?.name;
+        this.nodeNames.set(object, typeof originalName === "string" ? originalName : null);
         if (isPresentationObject(object)) object.visible = false;
         if ((object as THREE.Mesh).isMesh && object.visible) {
           object.castShadow = true;
@@ -226,14 +249,15 @@ export class SceneViewer {
     this.renderer.domElement.style.cursor = on ? "pointer" : "grab";
   }
 
-  /** 选中参考镜像里的对象（显示包围盒高亮），传 null 清除选择。 */
-  setSelection(object: THREE.Object3D | null): void {
+  private setSelection(object: THREE.Object3D | null): void {
     if (!object) {
       if (this.helper) this.helper.visible = false;
       return;
     }
     if (!this.helper) {
       this.helper = new THREE.BoxHelper(new THREE.Object3D(), 0x8bd5ff);
+      this.helper.material.depthTest = false;
+      this.helper.renderOrder = 1;
       this.helper.visible = false;
       this.scene.add(this.helper);
     }
@@ -246,6 +270,8 @@ export class SceneViewer {
     this.loadSequence += 1;
     cancelAnimationFrame(this.raf);
     this.renderer.domElement.removeEventListener("pointerdown", this.onPointerDown);
+    window.removeEventListener("pointermove", this.onPointerMove);
+    window.removeEventListener("pointercancel", this.onPointerCancel);
     window.removeEventListener("pointerup", this.onPointerUp);
     this.observer.disconnect();
     this.controls.dispose();
@@ -261,21 +287,27 @@ export class SceneViewer {
   }
 }
 
-function displayName(object: THREE.Object3D): string {
-  let current: THREE.Object3D | null = object;
-  let fallback = object.name || "未命名对象";
-  while (current) {
-    if (current.name) fallback = current.name;
-    current = current.parent;
+const containerNames = /^(?:Scene|AuxScene|RootNode)(?:_\d+)?$/i;
+
+export function namedPart(
+  object: THREE.Object3D,
+  root: THREE.Object3D,
+  nodeNames?: WeakMap<THREE.Object3D, string | null>,
+): PickInfo | null {
+  for (let current: THREE.Object3D | null = object; current && current !== root; current = current.parent) {
+    const name = nodeNames ? nodeNames.get(current) : current.name;
+    if (name?.trim() && !containerNames.test(name.trim()) && !isPresentationObject(current)) {
+      return { name, object: current };
+    }
   }
-  return fallback;
+  return null;
 }
 
 function computeStats(root: THREE.Object3D): SceneStats {
   let meshes = 0;
   let vertices = 0;
   let triangles = 0;
-  root.traverse((object) => {
+  root.traverseVisible((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh || isPresentationObject(object)) return;
     meshes += 1;

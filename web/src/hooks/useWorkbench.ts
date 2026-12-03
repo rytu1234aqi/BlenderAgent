@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
+  AssetInfo,
   PlanResolution,
   PlanReview,
   RunDetail,
@@ -30,6 +31,8 @@ function applyEvent(snapshot: WorkbenchSnapshot, event: ServerEvent): WorkbenchS
   switch (event.type) {
     case "snapshot":
       return event.snapshot;
+    case "assets":
+      return { ...snapshot, assets: event.assets };
     case "entry":
       return { ...snapshot, entries: [...snapshot.entries, event.entry] };
     case "patch":
@@ -155,5 +158,12 @@ export function useWorkbench() {
     }));
   }, []);
 
-  return { snapshot, connected, plan, resolve, execute, openRun, reset };
+  const addAsset = useCallback((asset: AssetInfo) => {
+    setSnapshot((current) => current.assets.some((item) => item.id === asset.id) ? current : {
+      ...current,
+      assets: [...current.assets, asset].sort((a, b) => a.name.localeCompare(b.name)),
+    });
+  }, []);
+
+  return { snapshot, connected, plan, resolve, execute, openRun, reset, addAsset };
 }
